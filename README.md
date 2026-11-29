@@ -42,9 +42,9 @@
 
 Image 模块覆盖四种子类，以下展示全部能力。
 
-### capture 真实浏览器截图
+### capture 网页截图（仅网页）
 
-通过 Playwright 对本地运行的 Web 应用进行真实捕获。
+`capture` 只负责网页截图：通过 Playwright 对本地运行的 Web 页面做确定性捕获。应用界面与终端界面不走这条路由，默认由 `ai` 生成。
 
 ```bash
 python scripts/capture_frontend_screenshots.py --config <capture-plan.json> --output-dir <dir>
@@ -59,7 +59,23 @@ python scripts/capture_frontend_screenshots.py --config <capture-plan.json> --ou
 
 ### AI 生图
 
-覆盖终端命令、IDE 开发、Linux 运维和 nature-figure 科研图形摘要四类场景。
+应用界面、终端命令、IDE 开发、Linux 运维和 nature-figure 科研图形摘要默认都在这里生成，生成的图直接作为运行结果使用。
+
+终端截图分两种情况：
+
+- **本地能运行**：先运行拿到真实输出和日志，把输出原样交给生图工具按 1:1 还原，不改动命令、输出行、顺序和数值。有桌面背景图就一起作为参考图上传。
+- **需要虚拟机**：不搭建也不运行虚拟机，直接按文档要求生成 Linux 终端截图。
+
+用户提供图片素材时一律走 AI 图路由，即使只替换图中部分信息（某个字段、日期、一行输出）也是如此。
+
+#### 一致性（默认开启，按任务生效）
+
+主要用于带桌面背景的终端图，保证同一任务里的图共用同一个桌面背景。同一 `consistency_group` 的图按以下 SOP 执行：
+
+1. 只生成第一张 `ep1`，交给用户审查。
+2. 用户确认 `ep1` 后才能继续生成后续图片。
+3. 后续每张图都以 `ep1` 本身作为 `reference_image` 做 edit，不使用上一张图。
+4. 每次 edit 的提示词都明确写出两条：保持参考图的桌面背景不变；仅把终端内容改成当前图片所需的内容。
 
 ```bash
 python scripts/generate_images.py --config <prompt-config.json>

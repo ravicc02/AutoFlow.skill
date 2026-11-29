@@ -24,7 +24,16 @@ Use `requirement_map.json` to decide whether a task step is real prerequisite wo
 
 ## GitHub-first project flow
 
-For code, websites, applications, systems, databases, or runnable project requests, create separate `task.research` and `task.build` steps. Do not merge them because `SOURCE_STOP` sits between discovery and modification.
+Create the separate `task.research` and `task.build` pair only for
+**development-shaped** requests: code, websites, applications, systems,
+databases, or other runnable projects the deliverable must actually build. Do
+not merge them because `SOURCE_STOP` sits between discovery and modification.
+
+Terminal commands, shell sessions, script runs, and configuration walkthroughs
+that the report merely describes are not development requests — do not create a
+`task.build` step for them. A report that only shows terminal output or command
+results needs those results, not a built project. Everything outside the
+development-shaped list gets no build step.
 
 1. Read the request and extract required features, technology constraints, deliverables, and forbidden substitutions.
 2. Search GitHub with several requirement-derived queries. Inspect repository files, license, maintenance activity, build instructions, dependencies, and screenshots where available.

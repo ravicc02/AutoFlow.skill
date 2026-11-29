@@ -37,9 +37,9 @@ All assets are generated from one demo project: a Spring Boot + MySQL campus act
 
 The Image module covers four subcategories, all shown below.
 
-### capture — Real browser screenshots
+### capture — Web page screenshots only
 
-Captures real pages from a locally running web application via Playwright.
+`capture` covers web page screenshots only: deterministic Playwright capture of pages from a locally running web app. Application and terminal visuals do not use this route; they default to `ai`.
 
 ```bash
 python scripts/capture_frontend_screenshots.py --config <capture-plan.json> --output-dir <dir>
@@ -54,7 +54,23 @@ python scripts/capture_frontend_screenshots.py --config <capture-plan.json> --ou
 
 ### AI image generation
 
-Covers terminal commands, IDE development, Linux operations, and nature-figure scientific graphics.
+Application UIs, terminal commands, IDE development, Linux operations, and nature-figure scientific graphics are generated here by default, and the generated image is used directly as the run result.
+
+Terminal screenshots split two ways:
+
+- **Command runs locally**: run it first, keep the real output and log, hand that output to the image upstream verbatim, and reproduce the terminal 1:1 without changing command, lines, order, or values. Upload any desktop background as a reference image.
+- **Task needs a virtual machine**: do not build or run a VM; generate the Linux terminal screenshot from the document requirements.
+
+Any user-supplied image goes to the AI image route, even when only part of it changes (one field, a date, one line of output).
+
+#### Consistency (on by default, per task)
+
+Mainly for desktop terminal shots that must share one identical background. Images in the same `consistency_group` follow this SOP:
+
+1. Generate only the first image `ep1` and show it to the user.
+2. Wait for explicit approval of `ep1` before generating anything else.
+3. Generate every later image as an edit with `ep1` itself as `reference_image`, never the previous image.
+4. Each edit prompt states both: keep the reference desktop background unchanged, and change only the terminal content.
 
 ```bash
 python scripts/generate_images.py --config <prompt-config.json>
@@ -148,7 +164,7 @@ flowchart LR
 | Module | Purpose |
 | --- | --- |
 | `task` | GitHub-first retrieval, project building, computation, and runnable evidence. |
-| `image` | Real capture, AI-generated desktop screenshots, deterministic diagrams, and data-grounded charts. |
+| `image` | Web page capture, AI-generated application/terminal screenshots (default), deterministic diagrams, and data-grounded charts. |
 | `office` | Word, PPT, and Excel creation, filling, rendering review, and plan-level validation. |
 | `video` | Video analysis, recording, generation, and processing. |
 | `package` | Assemble a clean `submit/` delivery folder with a verifiable manifest. |

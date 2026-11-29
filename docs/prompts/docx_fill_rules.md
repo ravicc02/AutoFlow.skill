@@ -2,6 +2,12 @@
 
 This document defines how `AutoFlow office.fill` (format `word`) should preserve a supplied template shell.
 
+It is dispatched from the [Office module](../../modules/office.md), whose
+[report fill rules](../../modules/office.md#report-fill-rules-all-report-formats)
+state the cross-format rules this file details for `word`. Read the
+[DOCX Word submodule](../../modules/office/word.md) for the authoring backend
+and workflow; this file only adds the fill-specific rules.
+
 ## Core policy
 
 - Preserve the template structure and styling intent.
@@ -13,18 +19,67 @@ This document defines how `AutoFlow office.fill` (format `word`) should preserve
 - Default report style is figure-supported, not pure-text.
 - Write from the perspective of a student submitting completed coursework, not from the perspective of an agent describing actions.
 
+## Undeterminable content
+
+When filling a document, anything you cannot determine — a figure you cannot
+produce, or a text value the available material does not establish — is left
+unfilled. Do not fill the gap and do not write any explanatory note in the
+document: no "TBD", no "待补充", no "此处信息缺失", no bracketed aside, no
+placeholder token, no comment describing why the slot is empty. Leave the slot
+empty and let the user decide what goes there. This applies to body text, table
+cells, figure slots, and captions.
+
+Leaving a slot empty is the correct outcome, not a validation failure: an empty
+paragraph or cell is not a placeholder match.
+
+One plan value must follow the empty slot instead of contradicting it: when a
+figure stays undetermined, set `minimum_image_count` in `office.json` to the
+number of figures you actually delivered. This is not concealing a gap — the
+slot is visibly empty and the user was told — but keeping the original higher
+count would make `office_acceptance` reject the document outright, turning a
+valid blank slot into a blocked delivery.
+
+## Person
+
+The report is written in the first person of the student who submits it
+("我"/"本人" in Chinese, "I"/"my" in English). Never use third person for the
+student ("该学生", "作者本人", "the student", "the author"). Third person remains
+correct only when describing other people, prior work by others, or a source's
+own wording.
+
+`validate_office.py` enforces both halves when the plan sets
+`require_student_voice: true` (or `require_first_person: true`):
+
+- `no_student_third_person` fails on `该学生` / `作者本人` / `the student` forms;
+- `report_uses_first_person` fails when the document contains no first-person
+  narration at all.
+
+## Enforced checks
+
+Three checks back these rules for `word`, `ppt`, and `excel`:
+
+| check | fails when |
+|---|---|
+| `no_empty_slot_notes` | an explanatory note sits in a slot that should be blank (`TBD`, `待补充`, `此处信息缺失`, …) |
+| `no_student_third_person` | the student is referred to in third person (gated by `require_student_voice` / `require_first_person`) |
+| `report_uses_first_person` | no first-person narration is found (same gate) |
+
+`N/A` is not flagged: it is a legitimate "not applicable" value, not a note
+explaining an empty slot.
+
 ## Route boundary
 
 Four image actions may appear in the same document:
 
-- `image.ai`
+- `image.ai` (default for application and terminal visuals)
   - terminal screenshots
   - command output screenshots
+  - application / IDE / desktop UI screenshots
   - software/system configuration screenshots
 
-- `image.capture`
-  - local frontend page screenshots
-  - self-built app/web screenshots
+- `image.capture` (web pages only)
+  - local frontend web page screenshots
+  - third-party web page screenshots
   - development software practice screenshots for the user's own app/web flow
 
 - `image.diagram` / `image.chart`
@@ -98,7 +153,7 @@ user request does not provide.
 ## Verification expectations
 
 The template-specific verify script should check at least:
-- no unresolved placeholders remain unless intentionally documented
+- no unresolved placeholder tokens remain; a slot left intentionally empty must be empty, not filled with a note about being empty
 - the planned figure count is satisfied
 - route coverage is satisfied when multiple routes are required
 - declared video analysis/recording artifacts exist when the document consumes video evidence

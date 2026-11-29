@@ -201,9 +201,22 @@ def capture_screenshots(images_dir: Path, plan):
     executable = choose_browser_executable()
     with sync_playwright() as p:
         browser = p.chromium.launch(executable_path=executable, headless=True)
-        context = browser.new_context(viewport={"width": 1600, "height": 1000}, device_scale_factor=1.25)
-        page = context.new_page()
+        default_viewport = {"width": 1600, "height": 1000}
+        default_scale = 1.25
+        context = None
+        page = None
+        current_key = None
         for shot in plan.get("screenshots", []):
+            viewport = dict(default_viewport)
+            viewport.update({k: int(v) for k, v in (shot.get("viewport") or plan.get("viewport") or {}).items() if k in {"width", "height"}})
+            scale = float(shot.get("device_scale_factor") or plan.get("device_scale_factor") or default_scale)
+            key = (viewport["width"], viewport["height"], scale)
+            if key != current_key:
+                if context is not None:
+                    context.close()
+                context = browser.new_context(viewport=viewport, device_scale_factor=scale)
+                page = context.new_page()
+                current_key = key
             page.goto(normalize_url(plan, shot), wait_until="networkidle")
             for action in shot.get("actions", []):
                 run_action(page, action, plan)
@@ -212,7 +225,8 @@ def capture_screenshots(images_dir: Path, plan):
             target = images_dir / f"{shot['name']}.png"
             capture_shot(page, shot, target)
             print(f"Captured browser screenshot: {target}")
-        context.close()
+        if context is not None:
+            context.close()
         browser.close()
 
 

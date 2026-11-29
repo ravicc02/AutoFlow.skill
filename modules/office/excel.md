@@ -27,6 +27,9 @@ this submodule applies it to XLSX workflows, it does not replace it.
 
 - sheet count matches the plan and every declared sheet has a worksheet part;
 - no unresolved placeholders or Agent/AI voice in cell text;
+- an undeterminable cell value is left blank with no explanatory note, never a
+  note describing what is missing — see the
+  [report fill rules](../office.md#report-fill-rules-all-report-formats);
 - rendered review recorded in the plan.
 
 ## Render review

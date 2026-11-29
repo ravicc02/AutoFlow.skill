@@ -38,6 +38,26 @@ AGENT_VOICE_PATTERNS = (
     re.compile(r"\b(?:agent|assistant|claude|chatgpt)\b", re.IGNORECASE),
     re.compile(r"(?:我已经为你|根据你的要求生成|作为AI|作为人工智能)"),
 )
+# Notes left in a slot that should have been left empty ("TBD", "待补充", "信息缺失").
+# These are rejected because the fill rules forbid explaining an empty slot.
+EMPTY_SLOT_NOTE_PATTERNS = (
+    re.compile(r"\b(?:TBD|TODO)\b"),
+    re.compile(r"(?:待补充|待填写|待完善|待确认|待定)"),
+    re.compile(r"(?:此处|这里|该项|此栏).{0,6}(?:缺失|空缺|待补|未提供|无法确定)"),
+    re.compile(r"(?:信息|内容|数据)(?:缺失|暂缺|未提供|无法获取|无法确定)"),
+)
+# Third-person reference to the reporting student. The report must use first person.
+# Only explicit reference to the student is flagged; generic third person stays valid.
+STUDENT_THIRD_PERSON_PATTERNS = (
+    re.compile(r"(?:该|本|此)(?:名)?学生"),
+    re.compile(r"作者本人"),
+    re.compile(r"\b(?:the|this|that|a)\s+student\b", re.IGNORECASE),
+)
+# Evidence that the report is narrated in the student's own first person.
+STUDENT_FIRST_PERSON_PATTERNS = (
+    re.compile(r"(?:我|本人)"),
+    re.compile(r"\b(?:I|my|me|mine)\b"),
+)
 CAPTION_RE = re.compile(r"^\s*图\s*([0-9]+(?:[-.]\d+)*)\s+\S+")
 
 
@@ -281,6 +301,13 @@ def inspect_xlsx(path: Path) -> dict:
                 for cell in root.iter(f"{S}c"):
                     value = cell.find(f"{S}v")
                     text = value.text if value is not None and value.text else ""
+                    if not text:
+                        # inlineStr cells store their text in <is><t>, not <v>.
+                        inline = cell.find(f"{S}is")
+                        if inline is not None:
+                            text = "".join(
+                                node.text or "" for node in inline.iter(f"{S}t")
+                            )
                     if text:
                         cell_texts.append(text)
             return {
@@ -303,6 +330,18 @@ def inspect(path: Path, format_name: str) -> dict:
 
 def check(name: str, passed: bool, evidence: str) -> dict:
     return {"name": name, "status": "passed" if passed else "failed", "evidence": evidence}
+
+
+def empty_slot_notes(text: str) -> list[str]:
+    """Return explanatory notes that were written into a slot meant to stay empty."""
+    return [pattern.pattern for pattern in EMPTY_SLOT_NOTE_PATTERNS if pattern.search(text)]
+
+
+def student_person_findings(text: str) -> tuple[list[str], bool]:
+    """Return (third-person-to-student patterns matched, first-person evidence found)."""
+    third = [pattern.pattern for pattern in STUDENT_THIRD_PERSON_PATTERNS if pattern.search(text)]
+    first = any(pattern.search(text) for pattern in STUDENT_FIRST_PERSON_PATTERNS)
+    return third, first
 
 
 def review_passed(plan: dict, key: str) -> tuple[bool, str]:
@@ -337,6 +376,18 @@ def validate(
         checks.append(check("no_template_instructions_in_body", not instruction_hits, f"matched={instruction_hits or 'none'}"))
         voice_hits = [pattern.pattern for pattern in AGENT_VOICE_PATTERNS if pattern.search(full_text)]
         checks.append(check("no_agent_voice", not voice_hits, f"matched={voice_hits or 'none'}"))
+        note_hits = empty_slot_notes(full_text)
+        checks.append(check("no_empty_slot_notes", not note_hits, f"matched={note_hits or 'none'}"))
+        third_hits, has_first = student_person_findings(full_text)
+        if plan.get("require_first_person", plan.get("require_student_voice", False)):
+            checks.append(check("no_student_third_person", not third_hits, f"matched={third_hits or 'none'}"))
+            checks.append(
+                check(
+                    "report_uses_first_person",
+                    bool(has_first),
+                    "first-person narration found" if has_first else "no first-person narration found",
+                )
+            )
         paragraphs = document_info["paragraphs"]
         nonempty = [item for item in paragraphs if item["text"]]
         if plan.get("require_title", False):
@@ -358,6 +409,17 @@ def validate(
         checks.append(check("no_unresolved_placeholders", not placeholder_hits, f"matched={placeholder_hits or 'none'}"))
         voice_hits = [pattern.pattern for pattern in AGENT_VOICE_PATTERNS if pattern.search(full_text)]
         checks.append(check("no_agent_voice", not voice_hits, f"matched={voice_hits or 'none'}"))
+        note_hits = empty_slot_notes(full_text)
+        checks.append(check("no_empty_slot_notes", not note_hits, f"matched={note_hits or 'none'}"))
+        third_hits, has_first = student_person_findings(full_text)
+        checks.append(check("no_student_third_person", not third_hits, f"matched={third_hits or 'none'}"))
+        checks.append(
+            check(
+                "report_uses_first_person",
+                bool(has_first),
+                "first-person narration found" if has_first else "no first-person narration found",
+            )
+        )
 
     checks.append(
         check(

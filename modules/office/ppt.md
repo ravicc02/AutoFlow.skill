@@ -24,6 +24,9 @@ this submodule applies it to PPTX workflows, it does not replace it.
 - slide parts match the declared slide count;
 - every slide has a title, and slide titles are unique;
 - no unresolved placeholders or Agent/AI voice in slide text;
+- undeterminable slide content is left blank with no explanatory note, and
+  narrative slide text uses the student's first person — see the
+  [report fill rules](../office.md#report-fill-rules-all-report-formats);
 - rendered slide review recorded in the plan.
 
 ## Render review

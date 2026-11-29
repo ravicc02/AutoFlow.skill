@@ -18,6 +18,7 @@
   "require_toc": true,
   "require_core_validation": true,
   "require_student_voice": true,
+  "require_first_person": true,
   "require_visual_review": true,
   "student_voice_review": {
     "status": "passed",

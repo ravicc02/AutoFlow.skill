@@ -20,6 +20,13 @@ Before DELIVERY_STOP approval, set the map status to `verified` and every requir
 
 Write `.autoflow/intermediate/plans/office.json` using schema `autoflow/office-plan/1.0`. For template-based coursework, enable preservation, caption pairing, student voice, and rendered review. Run the officecli engine checks first:
 
+Report fills also carry two content rules that the validator enforces: a slot the
+material cannot determine stays blank with no explanatory note (`no_empty_slot_notes`),
+and the report speaks in the student's first person (`require_student_voice`, which
+gates `no_student_third_person` and `report_uses_first_person`). Leaving a slot blank is
+valid; writing "TBD"/"待补充" into it is not. See the
+[DOCX fill rules](../docs/prompts/docx_fill_rules.md#enforced-checks).
+
 ```bash
 python scripts/office_engine.py validate \
   --document <output.docx> --format word \

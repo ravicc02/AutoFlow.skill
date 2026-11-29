@@ -65,7 +65,14 @@ before editing the supplied template. Other Word actions do not need that file.
 - TOC is retained when the template contains one;
 - a report or thesis has a real title, heading styles, and a generated or
   updateable TOC rather than plain-text labels;
-- unresolved placeholders, template instructions, and Agent/AI voice are absent;
+- no placeholder tokens, template instructions, or Agent/AI voice remain;
+  undeterminable slots are intentionally empty with no explanatory text;
+- the report is written in the student's first person throughout, never third
+  person for that student;
+
+Both fill rules above are defined in the
+[Office module report fill rules](../office.md#report-fill-rules-all-report-formats)
+and detailed for `word` in the [DOCX fill rules](../../docs/prompts/docx_fill_rules.md).
 - every body figure has one nearby caption, an introductory sentence, and an analysis
   paragraph; caption numbers are unique;
 - minimum image count matches `requirement_map.json.planned_figures`;

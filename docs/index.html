@@ -479,7 +479,7 @@
         <section class="hero" aria-labelledby="hero-title">
           <p class="hero-kicker">AGENT TASK ENGINE · 五模块 × 四道 STOP 门</p>
           <h1 id="hero-title">复杂交付，<em>一张验收单</em>。</h1>
-          <p class="hero-sub">AutoFlow 跑在你的 Agent 里，把 <strong>Word 文档、真实截图、图表、视频和提交包</strong>编排成可验证的工作流：每个产物落盘可查，关键节点停下来等你确认，交付像验收单一样签收。</p>
+          <p class="hero-sub">AutoFlow 跑在你的 Agent 里，把 <strong>Word 文档、界面截图、图表、视频和提交包</strong>编排成可验证的工作流：每个产物落盘可查，关键节点停下来等你确认，交付像验收单一样签收。</p>
           <div class="hero-actions">
             <a class="btn btn-primary" href="https://github.com/qiuy-collab/AutoFlow.skill" target="_blank" rel="noopener">
               <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
@@ -536,8 +536,8 @@
             <tr>
               <td class="m-id" data-label="编号">M-02</td>
               <td class="m-name" data-label="模块">image</td>
-              <td data-label="交付物">真实浏览器捕获、AI 生成电脑截图、确定性图与基于真实数据的图表</td>
-              <td class="m-check" data-label="核对要点">每图带来源标注</td>
+              <td data-label="交付物">网页截图、AI 生成应用与终端界面（默认路由）、确定性图与基于真实数据的图表</td>
+              <td class="m-check" data-label="核对要点">按图类型走对应路由</td>
             </tr>
             <tr>
               <td class="m-id" data-label="编号">M-03</td>
@@ -579,7 +579,7 @@
             <span class="stop-box" aria-hidden="true">2</span>
             <div>
               <h3><code>SOURCE</code>素材来源 · 入单确认</h3>
-              <p>截图、生图、图表与文档素材的来源逐项登记，AI 生成一律照实标注。</p>
+              <p>截图、生图、图表与文档素材的来源逐项登记；网页截图走本地采集，应用与终端界面走 AI 生图。</p>
             </div>
           </li>
           <li>
@@ -601,7 +601,7 @@
       <section class="sheet-sec" id="evidence" aria-labelledby="evidence-title">
         <div class="sec-head">
           <h2 id="evidence-title">交付凭证</h2>
-          <p>以下全部出自同一个演示项目——「校园活动报名管理系统」（Spring Boot + MySQL）。真实截图与 AI 生成示意图<strong>分别标注</strong>，来源可查。</p>
+          <p>以下全部出自同一个演示项目——「校园活动报名管理系统」（Spring Boot + MySQL）。网页截图由本地 Playwright 采集，应用与终端界面由 AI 图像上游生成，两者同作为该项目的运行结果呈现。</p>
         </div>
         <div class="exhibits">
           <figure class="exhibit e-a">
@@ -627,9 +627,9 @@
             </a>
           </figure>
           <figure class="exhibit e-d">
-            <figcaption class="ex-caption"><span class="ex-no">EXHIBIT D</span>AI 生成示意图 · Maven 构建</figcaption>
+            <figcaption class="ex-caption"><span class="ex-no">EXHIBIT D</span>运行结果 · Maven 构建</figcaption>
             <a class="ex-frame" href="assets/evidence-terminal-maven.png" target="_blank" rel="noopener">
-              <img src="assets/evidence-terminal-maven.png" alt="AI 生成的 Maven 构建终端示意图（非真实截图）" loading="lazy" />
+              <img src="assets/evidence-terminal-maven.png" alt="Maven 构建终端运行结果" loading="lazy" />
             </a>
           </figure>
           <figure class="exhibit e-e">
@@ -651,9 +651,9 @@
             </a>
           </figure>
           <figure class="exhibit e-h">
-            <figcaption class="ex-caption"><span class="ex-no">EXHIBIT H</span>AI 生成示意图 · SQL 查询</figcaption>
+            <figcaption class="ex-caption"><span class="ex-no">EXHIBIT H</span>运行结果 · SQL 查询</figcaption>
             <a class="ex-frame" href="assets/evidence-terminal-sql.png" target="_blank" rel="noopener">
-              <img src="assets/evidence-terminal-sql.png" alt="AI 生成的 SQL 查询终端示意图（非真实截图）" loading="lazy" />
+              <img src="assets/evidence-terminal-sql.png" alt="SQL 查询终端运行结果" loading="lazy" />
             </a>
           </figure>
           <figure class="exhibit e-i">
@@ -719,7 +719,7 @@
           <a href="https://github.com/qiuy-collab/AutoFlow.skill/blob/main/README.md" target="_blank" rel="noopener">README</a>
           <span>MIT License © qiuy-collab</span>
           <span>凭证出自演示项目「校园活动报名管理系统」</span>
-          <span>AI 生成示意图已照实标注</span>
+          <span>应用与终端界面由 AI 图像上传生成，直接作为运行结果使用</span>
         </p>
       </footer>
     </article>

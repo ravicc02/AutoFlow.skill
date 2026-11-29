@@ -63,9 +63,10 @@ Do NOT use it for:
 - command output screenshots
 - local frontend page screenshots
 - third-party product screenshots
-- AI-generated images when a deterministic DSL or real capture is required.
-  AI scientific schematics are handled by the `image.ai` scientific-figure
-  route, not by this diagram plan.
+- screenshot figures of any kind (web pages, applications, terminals)
+- AI-generated images that should be handled by the `image.ai` route.
+  AI scientific schematics use the `image.ai` scientific-figure route, not
+  this diagram plan.
 
 ## Planning order
 

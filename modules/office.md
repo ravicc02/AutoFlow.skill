@@ -46,6 +46,23 @@ It must not consume images while `VISUAL_STOP` is pending or rejected. Read
 [acceptance contracts](../references/acceptance-contracts.md) and write `.autoflow/intermediate/plans/office.json`
 before editing.
 
+## Report fill rules (all report formats)
+
+Two rules apply to every report-shaped document, not only `word`:
+
+- **Undeterminable content stays blank.** Any figure or text value the available
+  material does not establish is left unfilled, with no explanatory note in the
+  document — no "TBD", no "待补充", no comment about the missing item, no
+  placeholder token. The user decides what goes there. An empty slot is a valid
+  deliverable state, not a validation failure.
+- **First person only.** Report prose is written in the submitting student's own
+  first person ("我"/"本人", or "I"/"my"). Never refer to that student in third
+  person ("该学生", "the student").
+
+For `word`, the authoritative detail is in the [DOCX fill rules](../docs/prompts/docx_fill_rules.md).
+The [ppt](office/ppt.md) and [excel](office/excel.md) submodules apply the same
+two rules to their own content and restate them in their plan checks.
+
 ## officecli key constraints
 
 - **Layers**: L1 read/inspect → L2 DOM edit → L3 raw XML. Prefer higher layers; add

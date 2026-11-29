@@ -9,15 +9,31 @@ This document defines how `AutoFlow image.ai` should write its prompt configurat
 Use it for:
 - terminal screenshots
 - command output screenshots
+- application / IDE / desktop UI screenshots
 - software / system configuration screenshots
 
 Do not use it for:
-- local frontend page screenshots
-- self-built app/web product flows
-- development software practice screenshots for the user's own app/web project when the UI should reflect the local running build
+- local frontend web page screenshots
+- public or third-party web page screenshots
 - function diagrams, flowcharts, data flow diagrams, or ER diagrams
 
-Those belong to `image.capture`, `image.diagram`, or `image.chart` plans.
+## Terminal screenshot sourcing
+
+Handle terminal screenshots by one of two cases.
+
+1. The command runs locally: run it, keep the real output and log, and pass that
+   output verbatim into the prompt. The image must reproduce the terminal 1:1 —
+   same command, same lines, same order, same values. Do not rewrite, summarize,
+   reorder, or invent output. If a desktop background image is available, pass it
+   as `reference_image` so the frame matches.
+2. The task requires a virtual machine: do not build or run one. Write the prompt
+   directly from the document's requirements for a Linux terminal.
+
+Application, IDE, and configuration screenshots use the same principle: local
+files and their content supply the scene, and real execution is not a
+precondition.
+
+Those belong to `image.capture` (web pages only), `image.diagram`, or `image.chart` plans.
 
 ## Planning order
 
@@ -27,6 +43,27 @@ Before writing prompts:
 3. Complete required task steps and absorb their real outputs.
 4. Decide which assets require `image.ai`, `image.capture`, `image.diagram`, or `image.chart`.
 5. Only write prompts for assets assigned to `image.ai`.
+
+## User-supplied material
+
+If the user provides an image and only part of it changes — one field, a date, a
+line of output — the task is an `image.ai` edit. Do not re-capture it and do not
+redraw it as a diagram.
+
+## Consistency mode
+
+On by default, per task. Its main case is desktop terminal screenshots that must
+share one identical background. Images sharing a `consistency_group` follow this
+SOP:
+
+1. Generate only the first image `ep1` and show it to the user.
+2. Wait for explicit approval of `ep1` before generating the rest.
+3. For every later image, set `reference_image` to `ep1` itself — never the
+   previous image, so errors never accumulate.
+4. In every later prompt, write both instructions explicitly: keep the reference
+   image's desktop background unchanged, and change only the terminal content to
+   what the current image needs. With `reference_image` set, the prompt describes
+   the change, not the whole scene.
 
 ## Prompt quality rules
 

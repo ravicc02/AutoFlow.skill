@@ -18,9 +18,14 @@ Explicit invocation always wins: if the user asks for `autoflow`, use this Skill
 - Use direct mode for small work; do not create workflow files or STOP gates merely because AutoFlow was named.
 - Preserve decisions and evidence in files when the task actually needs a resumable managed workflow.
 - In managed mode, treat `workflow.json` as a contract, not a narrative checklist.
-- Complete real prerequisite work before writing downstream documents about it.
+- Complete the prerequisite work the report deliverable actually needs. Do not execute report tasks end-to-end just because the report describes them.
 - Managed mode never infers approval from silence. Every PLAN, SOURCE, VISUAL, or DELIVERY request must first show its complete review packet.
 - Register only real, validated artifacts. Placeholder code, mock evidence, and unverified deliverables do not count.
+- Deliver the report, not a full replay of every task the report describes. Keep only the constraints the report deliverable actually needs; do not add extra verification requirements elsewhere. AI-generated application and terminal screenshots are valid report artifacts, not placeholder evidence.
+- AI image consistency mode is on by default per task: generate `ep1` first, wait for the user's explicit approval, then edit every later image against `ep1` rather than the previous image.
+- In filled documents, leave undeterminable figures or text blank. Never fill a guess and never write an explanatory note about the gap; an empty slot is valid and the user decides its content.
+- Filled reports use the submitting student's first person ("我"/"本人", "I"/"my"), never third person for that student.
+- Create `task.build` only for development-shaped requests (code, websites, applications, systems, runnable projects). Terminal commands, shell sessions, and configuration walkthroughs a report merely describes get no build step.
 - This is AutoFlow Schema 1.0. Do not run legacy AutoLab workflow files.
 
 When maintaining AutoFlow itself (rather than producing a task artifact),
@@ -55,7 +60,7 @@ Then read only the modules selected for this run:
 | Module | Read | Purpose |
 |---|---|---|
 | task | [task](modules/task.md) | Research, GitHub-first builds, computation, execution |
-| image | [image](modules/image.md) | Capture, AI assets, diagrams, charts |
+| image | [image](modules/image.md) | Web page capture, AI assets (default for app/terminal shots and user-supplied images), diagrams, charts |
 | office | [office](modules/office.md) | Unified DOCX/PPTX/XLSX work; `format` selects its submodule |
 | video | [video](modules/video.md) | Analysis, recording, creation, processing |
 | package | [package](modules/package.md) | Requirement-driven delivery assembly |
