@@ -40,7 +40,12 @@
     {
       "id": "image",
       "module": "image",
-      "action": "capture",
+      "action": "ai",
+      "actions": [
+        "ai",
+        "diagram",
+        "capture"
+      ],
       "design_backend": "integrated-impeccable",
       "needs": [
         "build"

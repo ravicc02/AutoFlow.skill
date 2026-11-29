@@ -81,6 +81,8 @@ Allowed modules and actions:
 - video: analyze, record, create, process
 - package: assemble
 
+An image step declares `action` as its primary route. It may also declare `actions` — an array of image actions produced as one deliverable family. For example `{"action": "ai", "actions": ["ai", "diagram"]}` renders terminal/application screenshots through `ai` and an architecture diagram through `diagram` in the same step. The primary `action` is always included; validation requires every declared action's backend to be available, and `route` reports them together. Screenshots of a real local web page stay on `capture`; application and terminal visuals use `ai`.
+
 Office steps use `office_acceptance` with `office.document` and `office.validation`; `format` dispatches to `modules/office/{word,ppt,excel}.md`. The route's `module_files` lists `modules/office.md` before that format file, while the legacy `module_file` remains the format file. Managed routes use the capability snapshot saved with the workflow; a local backend or selection change requires re-planning. Video steps use `video_acceptance` with `video.media` and `video.validation`. Package steps use `package_acceptance` with `package.bundle` and `package.manifest`. Other steps use `artifacts_exist` unless their module contract defines a stricter report validator.
 
 ## State transitions

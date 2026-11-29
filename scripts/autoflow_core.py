@@ -42,6 +42,27 @@ MODULE_ACTIONS = {
     "video": {"analyze", "record", "create", "process"},
     "package": {"assemble"},
 }
+
+
+def step_actions(step: dict[str, Any]) -> list[str]:
+    """Every action a step declares.
+
+    ``action`` stays the primary (and usually only) action. An image step may add
+    ``actions`` to publish one deliverable family from several image routes in a
+    single step — e.g. terminal/application screenshots via ``ai`` plus an
+    architecture diagram via ``diagram``. The primary ``action`` is always
+    included first so single-action behavior and every ``step["action"]`` reader
+    are unchanged.
+    """
+    primary = str(step.get("action", "")).strip()
+    declared = step.get("actions")
+    ordered: list[str] = []
+    for value in [primary, *(declared if isinstance(declared, list) else [])]:
+        text = str(value).strip()
+        if text and text not in ordered:
+            ordered.append(text)
+    return ordered
+
 OFFICE_FORMATS = {"word", "ppt", "excel"}
 VISUAL_MODULES = {"image", "office", "video"}
 HASH_EXCLUDED_DIRS = {
@@ -559,6 +580,38 @@ def image_capability_for_action(image: dict[str, Any], action: str) -> dict[str,
     }
 
 
+def image_capabilities_for_step(image: dict[str, Any], step: dict[str, Any]) -> dict[str, Any]:
+    """Return an image capability scoped to exactly the actions one step declares.
+
+    A single action behaves as before. A step that declares several image actions
+    (for example ``ai`` + ``diagram``) exposes every one of them, aggregates their
+    status so a single blocked action blocks the step, and merges their messages.
+    """
+    actions = step_actions(step)
+    reports: dict[str, Any] = {}
+    for action in actions:
+        report = (image.get("actions") or {}).get(action)
+        if not report:
+            report = _image_action_report(action, Path(__file__).resolve().parent.parent)
+        reports[action] = report
+    statuses = [item.get("status", "missing") for item in reports.values()]
+    if all(value == "available" for value in statuses):
+        status = "available"
+    elif any(value == "missing" for value in statuses):
+        status = "missing"
+    else:
+        status = "blocked"
+    messages = [f"{action}: {item.get('message', '')}" for action, item in reports.items()]
+    return {
+        **image,
+        "status": status,
+        "actions": reports,
+        "network_access_required": any(bool(item.get("network_access_required", False)) for item in reports.values()),
+        "message": next((item.get("message", "") for item in reports.values() if item.get("status") != "available"), "ready"),
+        "messages": messages,
+    }
+
+
 def detect_impeccable_backend() -> dict[str, Any]:
     integration_root = _integration_manifest_root()
     integration = integration_root / "impeccable"
@@ -598,7 +651,7 @@ def workflow_capabilities(steps: list[dict[str, Any]]) -> dict[str, Any]:
         **({"office": detect_office_backend()} if any(step.get("module") == "office" for step in steps) else {}),
         **({"video": detect_video_backend()} if any(step.get("module") == "video" for step in steps) else {}),
         **(
-            {"image": detect_image_backend([step.get("action", "") for step in steps if step.get("module") == "image"])}
+            {"image": detect_image_backend([action for step in steps if step.get("module") == "image" for action in step_actions(step)])}
             if any(step.get("module") == "image" for step in steps)
             else {}
         ),
@@ -626,12 +679,13 @@ def validate_capabilities(workflow: dict[str, Any]) -> None:
         for step in workflow.get("steps", []):
             if step.get("module") != "image":
                 continue
-            action_report = (image.get("actions") or {}).get(step.get("action", ""), {})
-            if action_report.get("status") != "available":
-                raise AutoFlowError(
-                    f"Image action {step.get('id')} requires its local backend and runtime. "
-                    "Repair the reported capability before PLAN_STOP approval."
-                )
+            for action in step_actions(step):
+                action_report = (image.get("actions") or {}).get(action, {})
+                if action_report.get("status") != "available":
+                    raise AutoFlowError(
+                        f"Image action {step.get('id')} ({action}) requires its local backend and runtime. "
+                        "Repair the reported capability before PLAN_STOP approval."
+                    )
     if any(step.get("module") == "office" for step in workflow.get("steps", [])):
         office = (workflow.get("capabilities") or {}).get("office") or detect_office_backend()
         office_steps = [step for step in workflow.get("steps", []) if step.get("module") == "office"]
@@ -682,6 +736,14 @@ def recommend_recipe(request_text: str) -> dict[str, Any]:
             "runnable",
             "database",
             "数据库",
+            "代码",
+            "code",
+            "脚本",
+            "script",
+            "程序",
+            "program",
+            "前端",
+            "后端",
         ),
         "document": (
             "论文",
@@ -695,6 +757,10 @@ def recommend_recipe(request_text: str) -> dict[str, Any]:
         ),
         "slides": ("答辩", "ppt", "幻灯片", "演示文稿", "presentation", "slides"),
         "video": ("视频", "录屏", "video", "screen recording"),
+        # Laboratory / experiment reports that must run the task and package the lab
+        # output. Precise phrases only: a bare "实验" also matches "不用跑实验", which
+        # would over-escalate a plain write-up into a real-run recipe.
+        "lab": ("实验报告", "lab report", "lab-report", "实验指导", "实验任务"),
     }
     signals = {
         group: [term for term in terms if term in text]
@@ -734,6 +800,14 @@ def recommend_recipe(request_text: str) -> dict[str, Any]:
             "signals": signals,
             "reason": "请求同时要求报告和演示文稿，复用共享 task/image 证据后并行生成 Word/PPT。",
         }
+    if "lab" in matched:
+        return {
+            "requested": "auto",
+            "selected": "lab-report",
+            "mode": "deterministic_recommendation",
+            "signals": signals,
+            "reason": "请求是实验报告，需要先 task 真跑取证据、再 image 出图、装 Word、打包，启用 task、image、word、package。",
+        }
     if "slides" in matched:
         return {
             "requested": "auto",
@@ -748,7 +822,7 @@ def recommend_recipe(request_text: str) -> dict[str, Any]:
             "selected": "document",
             "mode": "deterministic_recommendation",
             "signals": signals,
-            "reason": "请求以文档为主要交付物，启用 research/image/word 路径。",
+            "reason": "请求以文档为主要交付物但没有具体图表证据要求，启用 research/image/word 路径。",
         }
     if "video" in matched:
         return {
@@ -976,6 +1050,17 @@ def validate_workflow_definition(workflow: dict[str, Any]) -> None:
             raise AutoFlowError(f"Duplicate step id: {step_id}")
         if module not in MODULE_ACTIONS or action not in MODULE_ACTIONS[module]:
             raise AutoFlowError(f"Unsupported module action in {step_id}: {module}.{action}")
+        extra_actions = step.get("actions")
+        if extra_actions is not None:
+            if not isinstance(extra_actions, list) or not all(isinstance(item, str) for item in extra_actions):
+                raise AutoFlowError(f"Step {step_id} actions must be an array of image action strings")
+            if module != "image":
+                raise AutoFlowError(f"Only image steps may declare multiple actions: {step_id}")
+            unknown_actions = [item for item in extra_actions if item not in MODULE_ACTIONS["image"]]
+            if unknown_actions:
+                raise AutoFlowError(
+                    f"Step {step_id} has unsupported image actions: {', '.join(unknown_actions)}"
+                )
         needs = step.get("needs", [])
         inputs = step.get("inputs", [])
         outputs = step.get("outputs", [])
@@ -2257,14 +2342,15 @@ def route_for_workflow(
                 if str(video.get(key, ""))
             ]
         if step.get("module") == "image":
-            image_action = (image.get("actions") or {}).get(step.get("action", ""), {})
-            capability_files = list(image_action.get("files", []))
+            for action in step_actions(step):
+                image_action = (image.get("actions") or {}).get(action, {})
+                capability_files.extend(image_action.get("files", []))
         routed_capabilities = {
             name: (workflow.get("capabilities") or {}).get(name, {})
             for name in capability_names
         }
         if step.get("module") == "image":
-            routed_capabilities["image"] = image_capability_for_action(image, step.get("action", ""))
+            routed_capabilities["image"] = image_capabilities_for_step(image, step)
         module_file = (
             root / "modules" / step["module"] / f"{step.get('format', '')}.md"
             if step.get("module") == "office"
@@ -2279,6 +2365,7 @@ def route_for_workflow(
                 "id": step["id"],
                 "module": step["module"],
                 "action": step["action"],
+                "actions": step_actions(step),
                 "status": status,
                 "module_file": str(module_file),
                 "module_files": module_files,

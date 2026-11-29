@@ -997,6 +997,37 @@ class AutoFlowTestCase(unittest.TestCase):
         self.assertTrue(selection["signals"]["document"])
         self.assertTrue(selection["signals"]["slides"])
 
+    def test_auto_recipe_routes_lab_report_with_figures_to_lab_recipe(self):
+        # "实验报告 + 终端截图 + 架构图 + Word" must be lab-report (task runs, package),
+        # not document (no package, diagram-only image) which would drop terminal shots.
+        selection = recommend_recipe("帮我做一份实验报告，内容包括终端运行截图和一张架构图，最后要 Word 文档。")
+        self.assertEqual(selection["selected"], "lab-report")
+        self.assertTrue(selection["signals"]["lab"])
+        self.assertEqual(recommend_recipe("这是我的实验报告撰写任务")["selected"], "lab-report")
+
+    def test_auto_recipe_plain_report_with_figures_stays_document(self):
+        # A plain report that merely wants a figure must NOT be escalated to a real-run
+        # lab recipe; user asked for lightweight work, not task execution + packaging.
+        self.assertEqual(recommend_recipe("写个课程报告，里面要放架构图")["selected"], "document")
+        self.assertEqual(recommend_recipe("季度总结报告，配两张数据图表，输出 Word")["selected"], "document")
+
+    def test_auto_recipe_negated_experiment_is_not_lab_recipe(self):
+        # "不用跑实验" contains "实验" but the user explicitly wants no experiment run.
+        self.assertEqual(recommend_recipe("写份课程报告，加个示意图就行，不用跑实验")["selected"], "document")
+
+    def test_auto_recipe_plain_document_stays_document(self):
+        selection = recommend_recipe("帮我写一份季度总结报告，输出 Word")
+        self.assertEqual(selection["selected"], "document")
+
+    def test_auto_recipe_code_request_is_project_not_custom(self):
+        self.assertEqual(recommend_recipe("帮我写段 Python 代码，抓取网页数据")["selected"], "project-delivery")
+
+    def test_auto_recipe_terminal_edit_is_not_mistaken_for_report(self):
+        # A user-supplied terminal screenshot to edit is an image.ai direct edit,
+        # never a report recipe.
+        selection = recommend_recipe("这张终端截图里日期写错了，帮我改成 2026-11-29，其他内容别动。")
+        self.assertEqual(selection["selected"], "custom")
+
     def test_auto_recipe_keeps_unknown_requests_custom(self):
         selection = recommend_recipe("请帮我分析一段没有交付格式说明的材料")
         self.assertEqual(selection["selected"], "custom")
@@ -1090,6 +1121,93 @@ class AutoFlowTestCase(unittest.TestCase):
         save_json(report_path, payload)
         with self.assertRaisesRegex(AutoFlowError, "does not match"):
             validate_environment_report(report_path, project)
+
+    def test_image_step_declares_multiple_actions(self):
+        workflow_path = initialize_run(self.request, self.root / "multi-image", "lab-report")
+        workflow = load_json(workflow_path)
+        image_step = next(step for step in workflow["steps"] if step["module"] == "image")
+        self.assertEqual(image_step["action"], "ai")
+        self.assertEqual(image_step["actions"], ["ai", "diagram"])
+        # Both declared actions must be probed for capability, not just the primary one.
+        self.assertIn("ai", workflow["capabilities"]["image"]["actions"])
+        self.assertIn("diagram", workflow["capabilities"]["image"]["actions"])
+
+    def test_multiple_image_actions_reject_unknown_action(self):
+        workflow_path = initialize_run(self.request, self.root / "bad-image", "custom")
+        workflow = load_json(workflow_path)
+        workflow["steps"] = [
+            {
+                "id": "image",
+                "module": "image",
+                "action": "ai",
+                "actions": ["ai", "hologram"],
+                "needs": [],
+                "inputs": ["request"],
+                "outputs": ["image.assets"],
+                "validator": "artifacts_exist",
+            }
+        ]
+        with self.assertRaisesRegex(AutoFlowError, "unsupported image actions"):
+            validate_workflow_definition(workflow)
+
+    def test_multiple_actions_only_allowed_on_image_module(self):
+        workflow_path = initialize_run(self.request, self.root / "bad-module", "custom")
+        workflow = load_json(workflow_path)
+        workflow["steps"] = [
+            {
+                "id": "task",
+                "module": "task",
+                "action": "execute",
+                "actions": ["execute", "build"],
+                "needs": [],
+                "inputs": ["request"],
+                "outputs": ["task.result"],
+                "validator": "artifacts_exist",
+            }
+        ]
+        with self.assertRaisesRegex(AutoFlowError, "Only image steps may declare multiple actions"):
+            validate_workflow_definition(workflow)
+
+    def test_multi_action_image_step_blocks_when_any_action_unavailable(self):
+        steps = [
+            {
+                "id": "image",
+                "module": "image",
+                "action": "ai",
+                "actions": ["ai", "diagram"],
+                "needs": [],
+                "inputs": ["request"],
+                "outputs": ["image.assets"],
+                "validator": "artifacts_exist",
+            }
+        ]
+        workflow = {
+            "$schema": "autoflow/1.0",
+            "schema_version": "1.0",
+            "workflow_id": "multi-image-route",
+            "recipe": "custom",
+            "steps": steps,
+            "capabilities": {
+                "image": {
+                    "status": "partial",
+                    "backend": "integrated-image-assets",
+                    "actions": {
+                        "ai": {"status": "available", "message": "ready", "files": []},
+                        "diagram": {"status": "blocked", "message": "missing renderers", "files": []},
+                    },
+                }
+            },
+        }
+        state = {"steps": {"image": {"status": "pending"}}}
+
+        route = route_for_workflow(workflow, state, "image")
+        self.assertEqual(route["capabilities"]["image"]["status"], "blocked")
+        self.assertEqual(set(route["capabilities"]["image"]["actions"]), {"ai", "diagram"})
+        self.assertEqual(route["actions"], ["ai", "diagram"])
+
+        # A single unavailable action blocks the whole step's capability check.
+        with self.assertRaisesRegex(AutoFlowError, "image .*diagram"):
+            validate_capabilities(workflow)
 
     def test_impeccable_is_an_integrated_offline_frontend_backend(self):
         backend = detect_impeccable_backend()

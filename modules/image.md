@@ -29,6 +29,13 @@ file paths for `ai`, `capture`, `diagram`, and `chart`; a missing upstream,
 browser runtime, or DSL renderer is a `blocked` capability, not a reason to
 call an unverified external Skill.
 
+A single image step may declare several actions through its `actions` array
+(for example `["ai", "diagram"]`): route each planned figure by its asset type —
+terminal/application screenshots through `ai`, architecture diagrams through
+`diagram`, real local web pages through `capture` — and register them all under
+the step's declared outputs. The capability report lists every declared action;
+any one unavailable blocks the step.
+
 Read only the route-specific guidance needed:
 
 - AI assets: read the [size matrix and edit defaults](../references/image-routing-taxonomy.md#ai-image-size-matrix) and
@@ -52,6 +59,9 @@ Read only the route-specific guidance needed:
   image); and in each later prompt state both directions — keep the reference
   desktop background unchanged, change only the terminal content. Read
   [consistency mode](../references/image-routing-taxonomy.md#consistency-mode-default-on).
+  A single user-supplied image edited in place is not a `consistency_group` and
+  needs no `ep1` approval: edit that one image directly with it as its own
+  `reference_image`.
 - Web page capture (this route only): use `scripts/capture_frontend_screenshots.py` with a local
   Playwright runtime for the declared capture plan. Verify the page is real and
   locally reachable first; a missing or unreachable browser runtime is a

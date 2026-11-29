@@ -140,6 +140,8 @@ Use **direct mode** only when all of these are true:
 - The work is low-risk and does not require a consequential, destructive, public, financial, or security-sensitive decision.
 - The scope is already clear enough to execute without comparing materially different approaches.
 
+Typical direct-mode requests: one diagram/screenshot to produce, a single user-supplied image whose content is edited in place (an `image.ai` edit, not `capture`), or one document/spreadsheet/deck edit.
+
 In direct mode:
 
 1. Follow [environment initialization](references/init.md) to check/install only the selected capability's environment.
@@ -166,7 +168,7 @@ Use **managed mode** when any direct-mode condition is false. Common triggers ar
 
 When unsure, do not inflate a clearly small request. Choose managed mode only when the unresolved complexity changes scope, safety, dependencies, or acceptance.
 
-## Start a managed run
+## 🔴 PLAN_STOP — start a managed run
 
 1. Inspect the request and all supplied files before asking discoverable questions.
 2. Choose the closest recipe:
@@ -279,7 +281,7 @@ Use `--to blocked` when external input is genuinely required and `--to failed --
 
 AutoFlow has no generic `run` command. The Agent invokes each module's real backend and uses the core CLI for state and validation.
 
-## GitHub-first source selection
+## 🔴 SOURCE_STOP — GitHub-first source selection
 
 Code and runnable project tasks use separate `task.research` and `task.build` steps. Follow `modules/task.md` exactly.
 
@@ -298,7 +300,7 @@ python scripts/autoflow.py approve \
   --note "User selected candidate <rank/name>"
 ```
 
-## Visual review
+## 🔴 VISUAL_STOP — visual review
 
 In managed mode, any step with `gate_after: visual` activates VISUAL_STOP after completion. Run `autoflow.py review --workflow ... --gate visual`. Show the actual new artifacts, their purpose, paths, dimensions/page count/duration where applicable, validation results, visible concerns, and the exact decision needed. A filename-only or “please approve” message is invalid. Downstream office and packaging steps remain blocked until explicit approval.
 
@@ -311,7 +313,7 @@ python scripts/autoflow.py approve \
 
 A later office (deck/slides) or image batch reopens the same gate because it has not been reviewed yet.
 
-## Delivery review
+## 🔴 DELIVERY_STOP — delivery review
 
 When all steps complete, AutoFlow activates DELIVERY_STOP. Before asking for approval:
 
@@ -370,13 +372,11 @@ When any command or validation fails, use this table before inventing a workarou
 | `init` fails or the recipe cannot be matched | Correct the request file or recipe name and rerun `init` | If `.autoflow/config/` is corrupt or partial, remove the run directory and re-init; never hand-edit generated config |
 | `route` reports a capability `blocked`/`missing` | Re-read [environment initialization](references/init.md) and install the selected missing dependency | Stop with a capability report; never substitute a user-level skill or an uninspected external tool |
 | `transition --to completed` rejects an artifact | Recheck the artifact id against `artifact_manifest.json` and pass the exact absolute path | Regenerate the artifact from the module and retry; if the step cannot complete, `--to failed --note ...` and revise the plan |
-| `validate` reports workflow errors | Fix the offending step definition per `workflow-contract.md` and rerun `validate` | Use `validate --deep` to localize the error; restart the step with `revise --step ... --reason ...` if needed |
+| `validate` reports workflow errors | Fix the offending step definition per `workflow-contract.md` and rerun `validate` | Use `validate --deep` to localize the error; restart the step with `revise --step ... --reason ...` if the error persists |
 | `officecli` or the selected Word backend runtime is missing | Install it, then rerun `capabilities --json` and the selected backend's check | Stop with a capability report; never silently fall back to a different document backend |
 | Artifact hash mismatch after completion | Regenerate the artifact by rerunning its module | Use `revise` to supersede the stale artifact; never refresh the manifest hash by hand |
 | A STOP gate is rejected by the user | Record it with `gate --to rejected`, then `revise --step ... --reason ...` before regenerating | If DELIVERY_STOP was already approved, start a new revision run; the approved run is immutable |
 | `sync` fails after editing workflow steps | Fix the step edits and rerun `sync` | Validate with `--deep`; if unrecoverable, re-init with the same request file and re-apply the plan |
-
-See `references/anti-patterns.md` for the complete replacement action for each prohibited state.
 
 ## Prohibited actions and dangerous states
 

@@ -21,6 +21,14 @@
 - 校验器新增三项内容检查并接入 `word`/`ppt`/`excel` 三个分支：`no_empty_slot_notes`（禁止在应留空的槽位写"TBD/待补充/此处信息缺失"等说明性文字，`N/A` 不误判）、`no_student_third_person`（拦截"该学生/作者本人/the student"）、`report_uses_first_person`（文档完全没有第一人称叙述则失败）。后两项由 `require_student_voice` 或显式 `require_first_person` 控制。
 - 修复 `inspect_xlsx` 只读取 `<v>`、漏读 `inlineStr` 单元格 `<is><t>` 文本的缺陷（此前以 inlineStr 存储的占位符与说明文字不会被校验）。
 - 新增 7 项 Office 校验测试，覆盖第一人称通过、第三人称失败、缺第一人称失败、空位说明失败、真空位通过、`N/A` 不误判、Excel 分支空位说明失败；并修正 3 项既有测试样本，使其正文符合第一人称要求。
+- 修复 5 个 recipe（`lab-report`、`report-and-slides`、`project-and-report`、`project-delivery`、`project-report-and-slides`）的 image 步骤把 `action` 硬编码为 `capture` 的问题：改为 `action: ai` 并新增 `actions` 数组声明多路由（报告类 `[ai, diagram]`，含可运行项目的 `[ai, diagram, capture]`），使终端/应用截图走 `ai`、架构图走 `diagram`、仅真实网页截图保留 `capture`，与既有图片路由规则一致。
+- 核心路由支持一个 image 步骤声明多个 action：新增 `step_actions()` 与 `image_capabilities_for_step()`；能力探测、`validate_capabilities`、`route_for_workflow` 均按全部声明 action 展开，任一 action 不可用即判定该步骤受阻；`action` 仍为主路由并保留单 action 行为。仅 image 模块允许声明多 action，未知 action 报错。
+- 新增 4 项测试覆盖多 action 路由：合法声明、未知 action 拒绝、非 image 模块拒绝、任一 action 不可用则整步受阻。
+- 文档一致性优化：`SKILL.md` 删除相隔 13 行的一处重复句（"See `references/anti-patterns.md`…"）；把一处软化措辞 `if needed` 改为 `if the error persists`；四个 STOP 门小节标题统一加 🔴 视觉标记（`🔴 PLAN_STOP` / `🔴 SOURCE_STOP` / `🔴 VISUAL_STOP` / `🔴 DELIVERY_STOP`）。
+- `references/workflow-contract.md` 补充 image 步骤 `actions` 多路由声明与其校验/路由语义；`modules/image.md` 补充多 action 步骤按资源类型分流并统一注册到该步 outputs 的执行说明。
+- 修复 `recommend_recipe` 与 recipe 体系脱节的实测缺陷：新增 `lab` 信号（仅精确词"实验报告/lab report/实验指导/实验任务"），"实验报告"改用 `lab-report`（真跑 task 取证据 + package），不再落到 `document`（无 package、image 仅 diagram 会丢终端截图）；补充 `代码/code/脚本/script/程序/program/前端/后端` 等 project 词，纯代码请求归为 `project-delivery` 而非 `custom`。刻意不把裸"实验"或"报告+图表"纳入升级条件——否则"不用跑实验"的否定句、或只需要几张贴图的普通报告会被过度升级成真跑+打包流程，违背"目标是完成报告、不逐项执行"的约束。
+- `modules/image.md` 明确单张用户图就地编辑不属于 `consistency_group`、无需 `ep1` 审批；`SKILL.md` 的 direct 模式补充典型场景（含用户图片就地编辑）。
+- 新增推荐器测试（实验报告→lab-report、普通报告含图表→document、否定"不用跑实验"→document、纯文档→document、代码→project-delivery、终端单图编辑→custom）。
 
 ## [3.3.0] - 2026-10-27
 
