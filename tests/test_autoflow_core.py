@@ -246,6 +246,31 @@ class AutoFlowTestCase(unittest.TestCase):
         approve_gate(workflow, state, manifest, paths, "delivery", "User accepted the Office delivery")
         self.assertEqual(state["status"], "completed")
 
+    def test_word_delivery_does_not_require_out_of_scope_course_evidence(self):
+        _, workflow, state, manifest, paths = self.init("document")
+        transition_step(workflow, state, manifest, paths, "task", "skipped", "不执行实操", {})
+        transition_step(workflow, state, manifest, paths, "image", "skipped", "本用例只验证验收范围", {})
+        self.complete_step(workflow, state, manifest, paths, "word", self.make_office_artifacts(paths["submit"]))
+        self.prepare_delivery_review(workflow, manifest, paths)
+        requirement_map = load_json(paths["requirement_map"])
+        requirement_map["target_tier"] = "Word 报告制作，不含课程实测验收"
+        requirement_map["requirements"].append({
+            "id": "COURSE-RUN",
+            "source": "课程指导书",
+            "description": "证明 systemd 服务真实运行",
+            "acceptance": "提交与个人身份匹配的原始运行截图",
+            "required": False,
+            "evidence_artifacts": [],
+            "validation": {"status": "pending", "evidence": ""},
+            "notes": "未委托实操或取证，未提供原始证据。",
+        })
+        save_json(paths["requirement_map"], requirement_map)
+        review = gate_review_packet(workflow, state, manifest, paths, "delivery")
+        self.assertTrue(review["ready_for_decision"], review["validation_errors"])
+        approve_gate(workflow, state, manifest, paths, "delivery", "确认 Word 交付范围")
+        self.assertEqual(state["status"], "completed")
+        self.assertEqual(load_json(paths["requirement_map"])["requirements"][-1]["validation"]["status"], "pending")
+
     def test_plan_stop_requires_requirement_evidence_map(self):
         workflow_path = initialize_run(self.request, self.root / "unmapped", "custom")
         workflow, state, manifest, paths = load_run(workflow_path)

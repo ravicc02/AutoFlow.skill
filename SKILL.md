@@ -131,6 +131,8 @@ fall back to `npx impeccable`, a remote URL scan, or an uninstalled plugin.
 
 ### 非开发类 Word 实操报告
 
+**按用户委托的交付物划定范围。** 只委托制作 Word 的实验报告或项目论文，即使指导书写有「必须真实运行」「缺证据不及格」，也不转成开发或取证任务。课程实测要求不自动成为 AutoFlow 的 Word 交付门槛；按[需求映射规则](references/acceptance-contracts.md#word-报告范围与课程验收)记录为课程限制，缺证据不阻断制作。逐个规划图位：有匹配原图就复用；缺原图但已有材料足以说明操作时，直接按场景 SOP 制作示意图，照常走配图审阅，不额外索要生图许可。仅能用原始证据填写的结果栏无材料则留空；示意图不得标为个人实测或用于通过课程实测项。
+
 使用托管 `lab-report`，即使最终只要求 Word。保留 `PLAN_STOP`、配图 `VISUAL_STOP`、Word 首次验收、打包及 `DELIVERY_STOP`。只整理已有材料和制作配图，不建立 `task.execute` 或 `task.build`，不运行报告里的命令，也不查找或操作虚拟机。配图按[图像路由](modules/image.md)，Word 按[报告验收与交付](modules/office/word.md#report-handoff)。用户反馈按托管修订流程处理，不直接修改已登记或已冻结的交付物。
 
 Use **direct mode** only when all of these are true:
@@ -202,7 +204,7 @@ python scripts/autoflow.py init \
 
 5. Read the generated files from `<request-file-dir>/.autoflow/config/`: `workflow.json`, `run_state.json`, `artifact_manifest.json`, `requirement_map.json`, `delivery_review.json`, and `WORK_PLAN.md`.
 6. If `auto` was used, inspect `workflow.json.recipe_selection`, including its matched signals and reason. Keep the recommended recipe when it fits; if it selected `custom`, replace its steps with the actual DAG before asking for approval.
-7. Fill every `.autoflow/config/WORK_PLAN.md` section. Map each requirement or rubric item to declared evidence in `.autoflow/config/requirement_map.json`; record planned figures and real information substitutions rather than leaving these decisions implicit.
+7. Fill every `.autoflow/config/WORK_PLAN.md` section. Map in-scope deliverable requirements to declared evidence in `.autoflow/config/requirement_map.json`; for Word-only coursework, [separate external course criteria](references/acceptance-contracts.md#word-报告范围与课程验收) and record the decision for each figure slot before requesting approval.
 8. After editing workflow steps, synchronize the still-unstarted state and validate the configuration:
 
 ```bash
