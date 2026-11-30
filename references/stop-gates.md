@@ -59,6 +59,8 @@ Activated after every managed workflow step is completed or skipped and no earli
 - Known limitations, or an explicit statement that none remain.
 - The absolute path to `delivery_review.json` and supporting manifest/requirement map.
 
+Word 实操报告使用与当前文档哈希匹配的首次 `office.validation` 和已有版面审阅证据，不在本关重复执行 Word 结构检查、PDF 渲染或逐页复检。证据缺失、失败或与当前文件不匹配时，回到 Word 步骤补齐；工作流 `validate`、打包复验和交付审批照常。
+
 Ask the user to sign off the delivery or identify the exact deliverable/requirement to revise. Approval is rejected unless every required requirement and registered artifact is present and correct. Approving it marks the run completed.
 
 The final package is frozen before this gate. After publication, only read-only validation is allowed. Any write beneath `submit/` invalidates delivery: revise the package step, verify the source in isolation, package once, and activate a new delivery gate for the new hashes.

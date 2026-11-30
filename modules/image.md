@@ -36,7 +36,19 @@ terminal/application screenshots through `ai`, architecture diagrams through
 the step's declared outputs. The capability report lists every declared action;
 any one unavailable blocks the step.
 
-Read only the route-specific guidance needed:
+## 场景 SOP 路由
+
+| 从需求识别的场景 | 执行路线 |
+| --- | --- |
+| 只要求插入已有原图或相符的本地素材 | 原样或等比缩放后交给 Office；不生成替代图，不冒充其他身份或来源。 |
+| VMware、Linux 终端或来宾系统截图 | `image.ai` → [虚拟机生图 SOP](image/vmware.md)，不根据「截图」字样查找虚拟机。 |
+| 普通应用/IDE/主机终端示意图 | `image.ai` → [提示词规则](../docs/prompts/image_prompt_rules.md)；用需求与静态素材构图，不为报告执行命令。 |
+| 已有或开发交付的网页，用户明确需要其真实页面 | `image.capture` → Playwright；不把报告里对界面的描述当成启动项目的授权。 |
+| 流程图、ER 图、统计图 | `image.diagram` 或 `image.chart`，分别走 DSL 或已有数据绘图。 |
+
+非开发类 Word 实操报告先复用匹配素材，只生成缺图。托管图像步骤照常展示成果，等待 `VISUAL_STOP` 批准后再用于 Word；不因最终只交 Word 而跳过图像审阅。
+
+按路由读取必要的操作说明：
 
 - AI assets: read the [size matrix and edit defaults](../references/image-routing-taxonomy.md#ai-image-size-matrix) and
   [prompt rules](../docs/prompts/image_prompt_rules.md), then use `generate_images.py` and
@@ -44,16 +56,9 @@ Read only the route-specific guidance needed:
   Run the redacted `autoflow.py env-check --json` preflight once per batch.
   The default policy uses one upstream probe and at most two generation
   attempts per image; increase limits only for a known flaky upstream.
-  Terminal screenshots follow two cases:
-  - The command can run locally: run it first, capture the real output and log,
-    then pass that output verbatim to the image upstream and reproduce the
-    terminal 1:1 without altering any content. If a desktop background exists,
-    upload it as a `reference_image` so the scene matches.
-  - The task needs a virtual machine: do not build or run one. Generate the
-    Linux terminal screenshot directly from the document's requirements.
-- AI consistency mode (default on): on by default for a task, primarily so
-  desktop terminal shots share one identical background. Images in one
-  `consistency_group` follow this SOP: generate only `ep1` and show it to the
+  报告用的终端图只用需求、静态素材和已有输出。明确委托的独立实际执行产物可作输入；不得为配图补跑命令。
+- `consistency_group` 使用以下一致性流程；VMware 的首张图默认纯文生成，属于一致性组时仍要等待首图确认：
+  Generate only `ep1` and show it to the
   user; wait for explicit approval before generating anything else; then edit
   every later image with `ep1` as its `reference_image` (never the previous
   image); and in each later prompt state both directions — keep the reference
@@ -100,4 +105,4 @@ After generation, preserve the route-specific report, source files for diagrams/
 
 Reject blurry text, mosaics, malformed UI, inconsistent scene identity, unreadable diagrams, and charts without labels or data provenance.
 
-Application and terminal screenshots produced by `ai` are delivered as the run result itself. The goal is a filled, presentable artifact: local files and their content feed the image upstream, and the generated image fills the report. No real execution capture is required for these routes, and no provenance distinction is made between generated and captured application/terminal visuals.
+生成的应用和终端图可直接用于报告配图，但属于操作示意，不是运行记录。相关来源在 Word 中统一说明一次，不在每张图片上添加标签。

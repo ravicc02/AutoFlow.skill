@@ -17,30 +17,18 @@ Do not use it for:
 - public or third-party web page screenshots
 - function diagrams, flowcharts, data flow diagrams, or ER diagrams
 
-## Terminal screenshot sourcing
+## 终端图取材
 
-Handle terminal screenshots by one of two cases.
-
-1. The command runs locally: run it, keep the real output and log, and pass that
-   output verbatim into the prompt. The image must reproduce the terminal 1:1 —
-   same command, same lines, same order, same values. Do not rewrite, summarize,
-   reorder, or invent output. If a desktop background image is available, pass it
-   as `reference_image` so the frame matches.
-2. The task requires a virtual machine: do not build or run one. Write the prompt
-   directly from the document's requirements for a Linux terminal.
-
-Application, IDE, and configuration screenshots use the same principle: local
-files and their content supply the scene, and real execution is not a
-precondition.
-
-Those belong to `image.capture` (web pages only), `image.diagram`, or `image.chart` plans.
+- VMware、Linux 终端或来宾系统走 [虚拟机生图 SOP](../../modules/image/vmware.md)，默认纯文生图并使用其内置比例。
+- 报告里的其他终端、应用、IDE 和配置画面，从需求与已有本地材料取材，不运行命令或配置系统。已有真实输出可以原样复用；预期输出只作示例。
+- 网页、图表和结构图仍走各自的 `image.capture`、`image.chart`、`image.diagram` 路线。
 
 ## Planning order
 
 Before writing prompts:
 1. Read the requirement document.
 2. Read the image step and its declared input artifacts.
-3. Complete required task steps and absorb their real outputs.
+3. 使用已有输入；不要为非开发类报告新建或执行任务步骤。
 4. Decide which assets require `image.ai`, `image.capture`, `image.diagram`, or `image.chart`.
 5. Only write prompts for assets assigned to `image.ai`.
 
@@ -52,9 +40,7 @@ redraw it as a diagram.
 
 ## Consistency mode
 
-On by default, per task. Its main case is desktop terminal screenshots that must
-share one identical background. Images sharing a `consistency_group` follow this
-SOP:
+需要统一桌面背景时，按 `consistency_group` 执行以下流程。VMware 首图默认纯文生成；纯文生成不是跳过首图审阅的理由。
 
 1. Generate only the first image `ep1` and show it to the user.
 2. Wait for explicit approval of `ep1` before generating the rest.
@@ -77,7 +63,7 @@ SOP:
 - Explicitly forbid blur, haze, mosaic blocks, blocky compression, smeared glyphs, and muddy textures.
 - If time or date appears on screen, keep it realistic and temporally consistent across the same screenshot session.
 - Use the application's real URL. If the app genuinely runs on localhost, localhost is the real URL — do not fabricate a fake production domain. Only avoid exposing obviously temporary dev-server ephemeral ports (e.g., `:3000`, `:5173`) unless they are part of the actual running application.
-- Do not expose AI origin through visible text such as `AI生成`, `示意图`, or similar.
+- 不在画面内叠加解释标签；由 Word 统一说明生成配图的来源。
 - Do not use poster / callout / diagram language for screenshot prompts.
 
 ## Output contract

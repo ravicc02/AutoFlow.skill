@@ -373,8 +373,7 @@ class AutoFlowTestCase(unittest.TestCase):
 
     def test_visual_stop_blocks_word_until_user_approval(self):
         _, workflow, state, manifest, paths = self.init("lab-report")
-        task_result = self.make_artifact("task-result.json", "{}")
-        self.complete_step(workflow, state, manifest, paths, "task", {"task.result": task_result})
+        self.assertFalse(any(step["module"] == "task" for step in workflow["steps"]))
         image_dir = self.root / "images"
         image_dir.mkdir()
         (image_dir / "screen.png").write_bytes(b"png")
@@ -998,9 +997,8 @@ class AutoFlowTestCase(unittest.TestCase):
         self.assertTrue(selection["signals"]["slides"])
 
     def test_auto_recipe_routes_lab_report_with_figures_to_lab_recipe(self):
-        # "实验报告 + 终端截图 + 架构图 + Word" must be lab-report (task runs, package),
-        # not document (no package, diagram-only image) which would drop terminal shots.
-        selection = recommend_recipe("帮我做一份实验报告，内容包括终端运行截图和一张架构图，最后要 Word 文档。")
+        # 已进入托管推荐时，操作系统、数据库、脚本是报告内容，不是开发交付物。
+        selection = recommend_recipe("帮我填 Word 实验报告，要求 VMware Linux 操作系统截图、数据库脚本运行截图和一张架构图。")
         self.assertEqual(selection["selected"], "lab-report")
         self.assertTrue(selection["signals"]["lab"])
         self.assertEqual(recommend_recipe("这是我的实验报告撰写任务")["selected"], "lab-report")

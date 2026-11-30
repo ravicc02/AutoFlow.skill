@@ -19,6 +19,8 @@ submodule before acting:
 | ppt   | [PPT](office/ppt.md) | PPTX creation/editing with visual review |
 | excel | [Excel](office/excel.md) | XLSX workbooks, formulas, tables, styling |
 
+**非开发类 Word 实操报告保留托管流程、首次校验和版面审阅。** 最终交付复用首次验收证据，详见 [Word 报告验收与交付](office/word.md#report-handoff)。
+
 ## Backend
 
 An explicit `WORD_AUTHORING_SKILL` selection from the local settings page
@@ -41,10 +43,7 @@ package copy) — read it before working; the sections below only distill the
 constraints that prevent costly mistakes and do not replace the official
 documentation.
 
-The module accepts the original request plus any approved task and image artifacts.
-It must not consume images while `VISUAL_STOP` is pending or rejected. Read
-[acceptance contracts](../references/acceptance-contracts.md) and write `.autoflow/intermediate/plans/office.json`
-before editing.
+在托管模式，Office 接收原始需求和已批准的任务及图像素材；不得使用尚未通过 `VISUAL_STOP` 的受管图像。按 [验收契约](../references/acceptance-contracts.md) 写 `.autoflow/intermediate/plans/office.json`。
 
 ## Report fill rules (all report formats)
 

@@ -1,20 +1,7 @@
 {
   "name": "lab-report",
-  "description": "Complete the practical task, review visual evidence, assemble a Word report, and package declared deliverables.",
+  "description": "托管实验报告：从现有材料制图并审阅，填写与首次验收 Word，再组装交付；不执行实验。",
   "steps": [
-    {
-      "id": "task",
-      "module": "task",
-      "action": "execute",
-      "needs": [],
-      "inputs": [
-        "request"
-      ],
-      "outputs": [
-        "task.result"
-      ],
-      "validator": "artifacts_exist"
-    },
     {
       "id": "image",
       "module": "image",
@@ -23,12 +10,8 @@
         "ai",
         "diagram"
       ],
-      "needs": [
-        "task"
-      ],
-      "inputs": [
-        "task.result"
-      ],
+      "needs": [],
+      "inputs": ["request"],
       "outputs": [
         "image.assets"
       ],
@@ -39,15 +22,8 @@
       "id": "word",
       "module": "office",
       "action": "fill",
-      "needs": [
-        "task",
-        "image"
-      ],
-      "inputs": [
-        "request",
-        "task.result",
-        "image.assets"
-      ],
+      "needs": ["image"],
+      "inputs": ["request", "image.assets"],
       "outputs": [
         "office.document",
         "office.validation"

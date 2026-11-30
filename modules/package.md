@@ -1,6 +1,6 @@
 # Package module
 
-Use this module to assemble the final delivery from explicitly declared artifacts.
+本模块负责按托管配方组装交付。Word 实操报告的打包、清单和 `--verify-only` 照常；只复用已有 Word 验收证据，不在打包或交付阶段重跑 Word 专项检查。
 
 ## Action
 

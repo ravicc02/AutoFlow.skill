@@ -13,7 +13,7 @@ and workflow; this file only adds the fill-specific rules.
 - Preserve the template structure and styling intent.
 - Save to a new output file, never overwrite the source template.
 - Follow the selected Word authoring Skill in the [Word module](../../modules/office/word.md): `auto` picks available `minimaxdocx` first, then `officecli`; an explicit installed GitHub Skill is also valid. Never silently replace a pinned backend. `officecli` remains the common validation/render backend.
-- After editing, run the office acceptance pipeline (`office_engine.py validate` + `validate_office.py`) and keep the engine report as part of `office.validation`.
+- 非开发类 Word 实操报告按 [Word 报告验收与交付](../../modules/office/word.md#report-handoff) 完成首次验收。最终交付只复用匹配的 Word 结构、版面验收证据，不增加第二轮检查。
 - Plan figures before writing report text.
 - Default target tier is `excellent`.
 - Default report style is figure-supported, not pure-text.

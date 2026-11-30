@@ -757,9 +757,7 @@ def recommend_recipe(request_text: str) -> dict[str, Any]:
         ),
         "slides": ("答辩", "ppt", "幻灯片", "演示文稿", "presentation", "slides"),
         "video": ("视频", "录屏", "video", "screen recording"),
-        # Laboratory / experiment reports that must run the task and package the lab
-        # output. Precise phrases only: a bare "实验" also matches "不用跑实验", which
-        # would over-escalate a plain write-up into a real-run recipe.
+        # 仅在用户已经选择托管时推荐配方，不从报告关键词推断实操授权。
         "lab": ("实验报告", "lab report", "lab-report", "实验指导", "实验任务"),
     }
     signals = {
@@ -768,7 +766,13 @@ def recommend_recipe(request_text: str) -> dict[str, Any]:
     }
     matched = [group for group, terms in signals.items() if terms]
 
-    if "project" in matched and "document" in matched and "slides" in matched:
+    # 实验报告中提到的系统、命令和脚本不是开发交付物。
+    lab_report_only = "lab" in matched and not any(
+        term in text for term in ("交付源码", "提交源码", "提供源码", "交付源代码", "提交源代码", "可运行项目", "runnable project")
+    )
+    project_delivery = "project" in matched and not lab_report_only
+
+    if project_delivery and "document" in matched and "slides" in matched:
         return {
             "requested": "auto",
             "selected": "project-report-and-slides",
@@ -776,7 +780,7 @@ def recommend_recipe(request_text: str) -> dict[str, Any]:
             "signals": signals,
             "reason": "项目交付同时要求源码、文档报告和演示文稿，因此组合 GitHub discovery、build、image、word、ppt、package。",
         }
-    if "project" in matched and "document" in matched:
+    if project_delivery and "document" in matched:
         return {
             "requested": "auto",
             "selected": "project-and-report",
@@ -784,7 +788,7 @@ def recommend_recipe(request_text: str) -> dict[str, Any]:
             "signals": signals,
             "reason": "项目交付同时要求源码和文档报告，因此组合 GitHub discovery、build、image、word、package。",
         }
-    if "project" in matched:
+    if project_delivery:
         return {
             "requested": "auto",
             "selected": "project-delivery",
@@ -806,7 +810,7 @@ def recommend_recipe(request_text: str) -> dict[str, Any]:
             "selected": "lab-report",
             "mode": "deterministic_recommendation",
             "signals": signals,
-            "reason": "请求是实验报告，需要先 task 真跑取证据、再 image 出图、装 Word、打包，启用 task、image、word、package。",
+            "reason": "实验报告使用托管配图、Word 验收与交付组装；即使只交 Word 也保留审批，不创建实验执行步骤。",
         }
     if "slides" in matched:
         return {

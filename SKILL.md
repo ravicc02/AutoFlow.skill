@@ -1,6 +1,6 @@
 ---
 name: autoflow
-description: "Route artifact work through either a lightweight direct module or a managed multi-step workflow. Use direct mode for small single-module deliverables without dependencies or consequential choices; use managed task/image/office/video/package DAGs with durable state and human STOP reviews for connected or high-consequence work. Explicit autoflow invocation selects this Skill but does not force full workflow overhead."
+description: "处理报告填报、文档配图及多模块产物。实验报告按托管流程执行，VMware/Linux 终端配图走场景 SOP；其他请求按依赖和审批需求选择直连或托管 DAG。"
 ---
 
 # AutoFlow
@@ -18,14 +18,11 @@ Explicit invocation always wins: if the user asks for `autoflow`, use this Skill
 - Use direct mode for small work; do not create workflow files or STOP gates merely because AutoFlow was named.
 - Preserve decisions and evidence in files when the task actually needs a resumable managed workflow.
 - In managed mode, treat `workflow.json` as a contract, not a narrative checklist.
-- Complete the prerequisite work the report deliverable actually needs. Do not execute report tasks end-to-end just because the report describes them.
-- Managed mode never infers approval from silence. Every PLAN, SOURCE, VISUAL, or DELIVERY request must first show its complete review packet.
-- Register only real, validated artifacts. Placeholder code, mock evidence, and unverified deliverables do not count.
-- Deliver the report, not a full replay of every task the report describes. Keep only the constraints the report deliverable actually needs; do not add extra verification requirements elsewhere. AI-generated application and terminal screenshots are valid report artifacts, not placeholder evidence.
-- AI image consistency mode is on by default per task: generate `ep1` first, wait for the user's explicit approval, then edit every later image against `ep1` rather than the previous image.
-- In filled documents, leave undeterminable figures or text blank. Never fill a guess and never write an explanatory note about the gap; an empty slot is valid and the user decides its content.
-- Filled reports use the submitting student's first person ("我"/"本人", "I"/"my"), never third person for that student.
-- Create `task.build` only for development-shaped requests (code, websites, applications, systems, runnable projects). Terminal commands, shell sessions, and configuration walkthroughs a report merely describes get no build step.
+- 先区分用户要交付的文件与需求文档描述的操作。非开发类实操报告只完成报告，不执行其中的实验、命令、配置或系统操作，也不搜寻、启动或连接虚拟机。模板中的「实操」「实验实录」「运行截图」「真实感」不改变这个范围。
+- 托管模式不得从沉默推断批准；每个 STOP 先展示完整审阅材料。不得伪造实测结果或把生成示意图归为原始截图。
+- AI 图片按一致性流程执行；需要 `ep1` 审阅时不得跳过。托管配图仍须通过 `VISUAL_STOP`。
+- 无法确定的内容或图片留空，不写占位说明；报告可用第一人称表达分析，但不写未发生的个人实操。
+- 只有用户实际要求交付可运行代码、网站、应用或系统时才创建 `task.build`；文档里的命令、脚本、操作系统不是开发交付物。
 - This is AutoFlow Schema 1.0. Do not run legacy AutoLab workflow files.
 
 When maintaining AutoFlow itself (rather than producing a task artifact),
@@ -130,7 +127,11 @@ fall back to `npx impeccable`, a remote URL scan, or an uninstalled plugin.
 
 ## Choose the execution mode
 
-Make this decision before creating a request file, plan, run directory, or state file.
+在创建请求文件、计划、运行目录或状态前作出路由决定。
+
+### 非开发类 Word 实操报告
+
+使用托管 `lab-report`，即使最终只要求 Word。保留 `PLAN_STOP`、配图 `VISUAL_STOP`、Word 首次验收、打包及 `DELIVERY_STOP`。只整理已有材料和制作配图，不建立 `task.execute` 或 `task.build`，不运行报告里的命令，也不查找或操作虚拟机。配图按[图像路由](modules/image.md)，Word 按[报告验收与交付](modules/office/word.md#report-handoff)。用户反馈按托管修订流程处理，不直接修改已登记或已冻结的交付物。
 
 Use **direct mode** only when all of these are true:
 
@@ -172,8 +173,8 @@ When unsure, do not inflate a clearly small request. Choose managed mode only wh
 
 1. Inspect the request and all supplied files before asking discoverable questions.
 2. Choose the closest recipe:
-   - `lab-report`: task → image → office(word) → package
-   - `report-and-slides`: task → image → office(word) + office(ppt) → package
+   - `lab-report`: image → office(word) → package，用于非开发类实验报告；不执行实验。
+   - `report-and-slides`: image → office(word) + office(ppt) → package
    - `project-delivery`: GitHub discovery → build → image → package
    - `project-and-report`: GitHub discovery → build → image → office(word) → package
    - `project-report-and-slides`: GitHub discovery → build → image → office(word) + office(ppt) → package
@@ -322,7 +323,7 @@ When all steps complete, AutoFlow activates DELIVERY_STOP. Before asking for app
 - Set `requirement_map.json.status` to `verified`, with every required item marked passed and backed by registered artifacts.
 - Complete `delivery_review.json` with one result per required requirement and one result per registered artifact.
 - Show final artifact paths and what requirement each satisfies.
-- Inspect office documents/decks and media visually where applicable.
+- Word 实操报告复用同一文件哈希对应的首次 `office.validation` 和已有版面审阅证据，不为最终交付重复跑 Word 结构检查、PDF 渲染或逐页复检。缺少首次验收、首次验收失败或文件已变更时，回到 Word 步骤处理；不得用本例外跳过验收。其他演示文稿和媒体照常审阅。
 - List archive contents rather than assuming packaging succeeded.
 - Confirm source code or applications actually run.
 - State known limitations, or explicitly state that none remain.
@@ -381,7 +382,7 @@ When any command or validation fails, use this table before inventing a workarou
 ## Prohibited actions and dangerous states
 
 - Do not run tests, migrations, installers, or applications inside `submit/`.
-- `submit/` contains only final deliverable content the user can hand over directly. Never place compiled programs, build output (`dist/`, `build/`, `target/`, `out/`, `bin/`, `obj/`, `.next/`, `*.exe`, `*.dll`, `*.class`, …), editor/tool metadata (`.idea/`, `.vscode/`, `coverage/`), or AutoFlow run metadata (`manifest.json`, `*_manifest.json`, `workflow.json`, `artifact_manifest.json`, `run_state.json`, `requirement_map.json`, `delivery_review.json`) inside `submit/` — the packager rejects these and `--verify-only` detects them as pollution.
+- `submit/` 只放用户要检查或交接的交付文件，不放构建输出、工具元数据或 AutoFlow 运行元数据。
 - Do not place virtual environments, `node_modules`, caches, or runtime databases inside source artifacts.
 - Do not package the workspace or `.autoflow/` by habit. The `package_submission.py` manifest is run metadata: it stays in `.autoflow/intermediate/plans/`, never in `submit/`.
 - Do not repeat full rendering, hashing, or packaging when inputs are unchanged.

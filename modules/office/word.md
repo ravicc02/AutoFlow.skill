@@ -8,10 +8,13 @@ backend from the resolved capabilities before editing:
 - `officecli`: suitable for simple Word edits and remains the common inspect,
   validate, and render backend.
 
-Validation always follows `scripts/office_engine.py` +
-`scripts/validate_office.py`, regardless of the authoring backend.
-Read the official operating manual in [officecli SKILL.md](../../integrations/officecli/SKILL.md) first —
-this submodule applies it to DOCX workflows, it does not replace it.
+Word 首次验收使用 `scripts/office_engine.py` 和 `scripts/validate_office.py`。按选定后端查阅 [officecli SKILL.md](../../integrations/officecli/SKILL.md) 或对应作者工具说明。
+
+## Report handoff
+
+非开发类实操报告走托管流程，不直交。有模板用 `office.fill`，没有模板用 `office.create`；配图通过 `VISUAL_STOP` 后插入，保留模板和对应图位。生成图作为操作示意，统一说明一次来源，不写成个人实测。
+
+Word 步骤照常跑首次结构校验和版面审阅，登记 `office.document` 和通过的 `office.validation`，再进入打包和交付审批。交付环节复用与文档哈希匹配的首次校验及版面审阅，不额外重跑 Word 结构检查、PDF 检查或逐页复检。首次未通过或文件已变更，回到受管 Word 步骤验收，不放行旧结果。按反馈修订时从最早受影响步骤执行 `revise`，保留交付文件名，不原地改写已冻结的产物。
 
 Backend contract:
 

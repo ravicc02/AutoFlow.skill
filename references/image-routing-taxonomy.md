@@ -16,18 +16,7 @@ implementation ownership, not module boundaries.
 Route by asset type, not by whether a real capture happens to be available:
 only **web page screenshots** go to `capture`; **application and terminal
 screenshots default to `ai`** unless the user explicitly directs otherwise.
-Routing these screenshots to `ai` does not require an "unavailable real
-capture" precondition or an explicit user request to generate them. Generated
-application and terminal screenshots stand in for the run result directly:
-local files supply the content, the image upstream renders it, and the report
-is filled from that visual with no provenance distinction required.
-
-Terminal screenshots split two ways:
-
-| Case | Handling |
-| --- | --- |
-| Command runs locally | Run it, keep the real output and log, pass the output verbatim, reproduce the terminal 1:1 without changing content; upload any desktop background as `reference_image`. |
-| Needs a virtual machine | Do not build or run a VM; generate the Linux terminal screenshot directly from the document requirements. |
+无需先尝试真实抓取。报告图使用需求、本地素材或已有输出；不得为配图运行命令、查找或启动虚拟机。VMware、Linux 终端和来宾系统的取材、提示词与尺寸由 [虚拟机生图 SOP](../modules/image/vmware.md) 定义。生成图作为操作示意，不当作实测记录。
 
 Full image validation is the union of these families. No integration may be
 excluded merely because its implementation lives under `integrations/`.
@@ -84,9 +73,7 @@ User-supplied image material always enters this module, even when only part of
 the picture changes (a field, a date, a line of text). Editing any user image is
 `image.ai`, not `capture` and not a new diagram.
 
-Consistency mode is on by default and applies per task. Its main use is desktop
-terminal screenshots that must keep one identical desktop background across the
-task. `consistency_group` marks which images share a group.
+一致性流程默认启用，主要用于需要共用同一桌面背景的终端图。`consistency_group` 标明哪些图片属于同一组；VMware 首图默认纯文生成，组内仍执行 `ep1` 审阅。
 
 SOP when consistency mode is on:
 

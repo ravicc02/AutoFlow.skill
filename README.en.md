@@ -54,18 +54,13 @@ python scripts/capture_frontend_screenshots.py --config <capture-plan.json> --ou
 
 ### AI image generation
 
-Application UIs, terminal commands, IDE development, Linux operations, and nature-figure scientific graphics are generated here by default, and the generated image is used directly as the run result.
+Application, terminal, and IDE illustrations default to `image.ai`. Use the requirements and existing assets; do not run commands or look for a virtual machine to make report figures. Follow the [VMware image SOP](modules/image/vmware.md) for VMware, Linux terminal, or guest OS visuals, and reuse any originals specified by the user.
 
-Terminal screenshots split two ways:
-
-- **Command runs locally**: run it first, keep the real output and log, hand that output to the image upstream verbatim, and reproduce the terminal 1:1 without changing command, lines, order, or values. Upload any desktop background as a reference image.
-- **Task needs a virtual machine**: do not build or run a VM; generate the Linux terminal screenshot from the document requirements.
-
-Any user-supplied image goes to the AI image route, even when only part of it changes (one field, a date, one line of output).
+Word lab reports follow the managed workflow. Keep the initial Word acceptance, visual review, packaging, and delivery approval. At delivery, reuse the matching Word acceptance evidence rather than repeating structural checks or PDF rendering.
 
 #### Consistency (on by default, per task)
 
-Mainly for desktop terminal shots that must share one identical background. Images in the same `consistency_group` follow this SOP:
+Images in the same `consistency_group` follow this SOP. The initial VMware image defaults to text-to-image:
 
 1. Generate only the first image `ep1` and show it to the user.
 2. Wait for explicit approval of `ep1` before generating anything else.

@@ -6,6 +6,8 @@
 
 ### Changed
 
+- 非开发类 Word 实操报告保留托管计划、配图审批、首次 Word 验收、打包和交付审批；仅在最终交付复用同哈希首次验收，不重复检查 Word 结构或 PDF。
+- 将 VMware / Linux 终端比例和纯文生图提示词纳入图像模块；同步更新报告取材规则及托管报告配方，移除默认 `task.execute`。
 - 图片路由按资源类型收窄：`capture` 只负责网页截图；应用界面与终端界面默认走 `ai`，不再要求"真实截图不可得"或用户明确要求生成的前置条件。
 - 删除应用/终端 AI 图与真实运行结果之间的来源区分措辞（原 `deceptive screenshots` 拒绝项与"照实标注"要求一并移除）；本地文件内容驱动 AI 生成，生成图直接作为运行结果填入报告。
 - 同步 README、SKILL.md、`modules/image.md`、`references/image-routing-taxonomy.md`、`docs/prompts/*` 与 `docs/index.html` 中的相关表述。

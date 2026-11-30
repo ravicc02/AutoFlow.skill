@@ -1,20 +1,7 @@
 {
   "name": "report-and-slides",
-  "description": "Create shared evidence, then build both a Word report and a presentation before packaging.",
+  "description": "从现有材料制作共享配图、报告与演示文稿，再组装交付。",
   "steps": [
-    {
-      "id": "task",
-      "module": "task",
-      "action": "execute",
-      "needs": [],
-      "inputs": [
-        "request"
-      ],
-      "outputs": [
-        "task.result"
-      ],
-      "validator": "artifacts_exist"
-    },
     {
       "id": "image",
       "module": "image",
@@ -23,12 +10,8 @@
         "ai",
         "diagram"
       ],
-      "needs": [
-        "task"
-      ],
-      "inputs": [
-        "task.result"
-      ],
+      "needs": [],
+      "inputs": ["request"],
       "outputs": [
         "image.assets"
       ],
@@ -39,15 +22,8 @@
       "id": "word",
       "module": "office",
       "action": "create",
-      "needs": [
-        "task",
-        "image"
-      ],
-      "inputs": [
-        "request",
-        "task.result",
-        "image.assets"
-      ],
+      "needs": ["image"],
+      "inputs": ["request", "image.assets"],
       "outputs": [
         "office.document",
         "office.validation"
@@ -59,15 +35,8 @@
       "id": "ppt",
       "module": "office",
       "action": "create",
-      "needs": [
-        "task",
-        "image"
-      ],
-      "inputs": [
-        "request",
-        "task.result",
-        "image.assets"
-      ],
+      "needs": ["image"],
+      "inputs": ["request", "image.assets"],
       "outputs": [
         "office.document",
         "office.validation"

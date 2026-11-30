@@ -20,7 +20,9 @@ of the default route.
 
 ## Requirement-driven task selection
 
-Use `requirement_map.json` to decide whether a task step is real prerequisite work. Add `task.compute`, `task.execute`, or `task.build` only when one or more requirements need its output as evidence or as an upstream dependency. Do not invent a task for convenience-only document editing. Record the consuming requirement ids in the task plan/result so delivery review can trace the evidence.
+先判断交付范围。**非开发类实操报告不创建 `task.execute` 或 `task.build`**：只读用户材料、文档内嵌素材和已有本地素材，整理步骤与示例；不运行文档中的命令、脚本、实验或配置操作，不查找、启动或连接虚拟机，也不改用宿主机或远程环境代跑。报告配图交给 [图像模块](image.md)，文档交给 [Word 模块](office/word.md#report-handoff)。
+
+只有用户另外要求交付可执行项目、独立的实际运行结果或授权取证时，才按该交付物另行选取实际任务模块；模板写「实验实录」不构成实际操作委托。其他托管任务用 `requirement_map.json` 确定真实上游依赖，并记录消费该结果的需求 ID。
 
 ## GitHub-first project flow
 
