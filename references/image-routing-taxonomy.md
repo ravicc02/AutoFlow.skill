@@ -16,7 +16,7 @@ implementation ownership, not module boundaries.
 Route by asset type, not by whether a real capture happens to be available:
 only **web page screenshots** go to `capture`; **application and terminal
 screenshots default to `ai`** unless the user explicitly directs otherwise.
-无需先尝试真实抓取。报告图使用需求、本地素材或已有输出；不得为配图运行命令、查找或启动虚拟机。VMware、Linux 终端和来宾系统的取材、提示词与尺寸由 [虚拟机生图 SOP](../modules/image/vmware.md) 定义。生成图作为操作示意，不当作实测记录。
+无需先尝试真实抓取。运行结果图以 [本地完整执行](../modules/task.md#本地完整执行与配图取材)的真实产物为依据；纯静态图使用需求和素材。VMware、Linux 终端和来宾系统的提示词与尺寸由 [虚拟机生图 SOP](../modules/image/vmware.md) 定义，不查找或启动 VMware；生成图不是原始截图。
 
 Full image validation is the union of these families. No integration may be
 excluded merely because its implementation lives under `integrations/`.

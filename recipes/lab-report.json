@@ -1,7 +1,16 @@
 {
   "name": "lab-report",
-  "description": "托管实验报告：从现有材料制图并审阅，填写与首次验收 Word，再组装交付；不执行实验。",
+  "description": "托管实验报告：本地完整运行并留存真实产物，按结果制图并审阅，填写与首次验收 Word，再组装交付。",
   "steps": [
+    {
+      "id": "execute",
+      "module": "task",
+      "action": "execute",
+      "needs": [],
+      "inputs": ["request"],
+      "outputs": ["task.result", "task.run_artifacts"],
+      "validator": "artifacts_exist"
+    },
     {
       "id": "image",
       "module": "image",
@@ -10,8 +19,8 @@
         "ai",
         "diagram"
       ],
-      "needs": [],
-      "inputs": ["request"],
+      "needs": ["execute"],
+      "inputs": ["request", "task.result", "task.run_artifacts"],
       "outputs": [
         "image.assets"
       ],
@@ -23,7 +32,7 @@
       "module": "office",
       "action": "fill",
       "needs": ["image"],
-      "inputs": ["request", "image.assets"],
+      "inputs": ["request", "task.result", "image.assets"],
       "outputs": [
         "office.document",
         "office.validation"

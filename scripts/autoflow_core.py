@@ -810,7 +810,7 @@ def recommend_recipe(request_text: str) -> dict[str, Any]:
             "selected": "lab-report",
             "mode": "deterministic_recommendation",
             "signals": signals,
-            "reason": "实验报告使用托管配图、Word 验收与交付组装；即使只交 Word 也保留审批，不创建实验执行步骤。",
+            "reason": "实验报告使用托管流程。需要命令行运行结果时，即使只交 Word，也在计划审批后完整本地执行并用实际产物配图；明确不运行或只需静态图时，在审批前移除执行及对应依赖。",
         }
     if "slides" in matched:
         return {
@@ -2439,7 +2439,9 @@ def gate_review_packet(
                         {
                             "id": step["id"],
                             "operation": f"{step['module']}.{step['action']}",
+                            "actions": step_actions(step),
                             "needs": step.get("needs", []),
+                            "inputs": step.get("inputs", []),
                             "outputs": step.get("outputs", []),
                         }
                         for step in workflow.get("steps", [])

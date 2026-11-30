@@ -59,7 +59,7 @@ python scripts/capture_frontend_screenshots.py --config <capture-plan.json> --ou
 
 ### AI 生图
 
-应用、终端与 IDE 示意图默认走 `image.ai`。报告只读需求与已有素材，不为配图运行命令或查找虚拟机。VMware、Linux 终端和来宾系统按[虚拟机生图 SOP](modules/image/vmware.md)处理，指定原图直接复用。
+应用、终端与 IDE 配图默认走 `image.ai`。需要展示命令行运行结果时，先在兼容的本地环境跑完整流程并保留实际产物，再按结果制图。VMware、Linux 终端和来宾系统按[虚拟机生图 SOP](modules/image/vmware.md)处理，不查找或启动 VMware；指定的匹配原图直接复用。
 
 非开发类 Word 实操报告走托管流程，保留首次 Word 验收、配图审批、打包和交付审批；交付时只复用同一文件的验收结果，不重复做 Word 结构或 PDF 检查。
 

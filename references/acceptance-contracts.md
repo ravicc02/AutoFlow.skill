@@ -14,6 +14,13 @@ Read this reference when preparing PLAN_STOP or DELIVERY_STOP, or when a run inc
 
 `planned_figures` maps each planned visual to known requirement ids and one image route: `capture`, `ai`, `diagram`, or `chart`.
 
+### 运行配图的逐图验收
+
+在 `PLAN_STOP` 审阅中逐图展示 **图号、图位或交付文件、路由、取材来源、要核对的可见结果**，并绑定 `requirement_ids`。可将取材写入图项 `source`，将可见结果写到对应需求的 `acceptance`，不新增审批或必填 JSON 字段。运行尚未开始时，写计划中的检查条件，不预填执行结果。
+
+- **命令行结果 → `ai`**：写出产生画面的实际执行步骤、预期产物文件或日志段，以及要和原始输出核对的内容。例如「F03 → Word 运行结果 → `verify_stats.py` 日志 → 图中总词数、汇总值与日志一致」。不以预期输出替代未产生的产物。
+- **开发项目网页 → `capture`**：写出真实浏览器中的触发操作、采集时机和可见状态。例如「还书：在借阅记录点击归还，等该记录显示‘已归还’后采集；核对记录标识与状态」。只写「还书成功截图」不够。若页面路径待 `SOURCE_STOP` 或实现后确定，先写可由用户界面到达的入口和操作，不编造 URL。截图只能证明画面可见的状态；重启持久化、并发等行为另用实际测试结果证明。
+
 Before DELIVERY_STOP approval, set the map status to `verified` and every required validation status to `passed`. The core verifies that mapped evidence exists in `.autoflow/config/artifact_manifest.json`.
 
 ### Word 报告范围与课程验收
@@ -22,7 +29,7 @@ Before DELIVERY_STOP approval, set the map status to `verified` and every requir
 
 - **本次交付必验项**：模板、正文、已计划配图、Word 首次验收等，设 `required: true`，映射到本次实际交付证据。`target_tier` 写明「Word 报告制作，不含课程实测验收」，不承诺课程满分或达标。
 - **范围外课程实测项**：仅由指导书要求、未由用户委托取证的实测条件，保留条款来源和验收标准。没有原始证据时设 `required: false`、`evidence_artifacts: []`、`validation.status: pending`，在 `notes` 记录原因和对课程验收的影响。不在 `delivery_review.json.requirement_results` 填通过；在计划和交付限制中说明。`verified` 仅表示本次交付的必验项通过。
-- **逐个决定图位**：在 `WORK_PLAN.md` 写清复用匹配原图、按场景生成示意、单列示意图（当模板图位仅接受原图时），或确实缺乏可用材料而留空；只有计划制作或插入的图计入 `planned_figures`，示意图映射到文档说明项，不映射到真实运行证明。复用原图不是重新截图，用计划备注记录来源；`planned_figures.route` 填对应场景路由。
+- **本地运行与图位**：需要命令行结果时，在 `WORK_PLAN.md` 写清本地环境、完整步骤、产物验收及逐图来源。将本次本地运行及其产物映射到本次交付必验项（`task.result`、`task.run_artifacts`），计划中每张运行结果图对应具体的预期输出，制图后绑定实际产物。复用原图记录来源；静态示意只映射文档说明项；生图不映射个人或指定环境的原始实测证明。`planned_figures` 只登记已计划制作或插入的图，`route` 填对应场景路由。
 
 不得用这项规则降格用户明确委托的原始证据交付，也不得降低 Word 首次验收或放行缺失的本次必验项。
 

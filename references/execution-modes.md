@@ -2,7 +2,7 @@
 
 先决定模式，再创建运行文件。点名 AutoFlow 不等于选择托管。
 
-[非开发类 Word 实操报告](../modules/office/word.md#report-handoff) 走托管 `lab-report`；即使最终只交 Word，也保留计划、配图审阅、首次 Word 验收、打包和交付审批。只省略交付阶段的重复 Word 检查。
+[非开发类 Word 实操报告](../modules/office/word.md#report-handoff) 走托管 `lab-report`；命令行结果图须先按计划本地完整执行，再从实际产物制图。即使最终只交 Word，也保留计划、配图审阅、首次 Word 验收、打包和交付审批。只省略交付阶段的重复 Word 检查。
 
 ## Direct mode
 

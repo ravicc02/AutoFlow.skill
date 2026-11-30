@@ -18,7 +18,7 @@ Explicit invocation always wins: if the user asks for `autoflow`, use this Skill
 - Use direct mode for small work; do not create workflow files or STOP gates merely because AutoFlow was named.
 - Preserve decisions and evidence in files when the task actually needs a resumable managed workflow.
 - In managed mode, treat `workflow.json` as a contract, not a narrative checklist.
-- 先区分用户要交付的文件与需求文档描述的操作。非开发类实操报告只完成报告，不执行其中的实验、命令、配置或系统操作，也不搜寻、启动或连接虚拟机。模板中的「实操」「实验实录」「运行截图」「真实感」不改变这个范围。
+- 最终只交 Word 不等于不执行：需要命令行运行结果的任务，先在合适的本地环境完整运行并留存真实产物，再据此制图；纯填报、静态示意或只编辑已有图片不触发执行。VMware 风格是画面规格，不搜寻、启动或连接 VMware。
 - 托管模式不得从沉默推断批准；每个 STOP 先展示完整审阅材料。不得伪造实测结果或把生成示意图归为原始截图。
 - AI 图片按一致性流程执行；需要 `ep1` 审阅时不得跳过。托管配图仍须通过 `VISUAL_STOP`。
 - 无法确定的内容或图片留空，不写占位说明；报告可用第一人称表达分析，但不写未发生的个人实操。
@@ -131,9 +131,9 @@ fall back to `npx impeccable`, a remote URL scan, or an uninstalled plugin.
 
 ### 非开发类 Word 实操报告
 
-**按用户委托的交付物划定范围。** 只委托制作 Word 的实验报告或项目论文，即使指导书写有「必须真实运行」「缺证据不及格」，也不转成开发或取证任务。课程实测要求不自动成为 AutoFlow 的 Word 交付门槛；按[需求映射规则](references/acceptance-contracts.md#word-报告范围与课程验收)记录为课程限制，缺证据不阻断制作。逐个规划图位：有匹配原图就复用；缺原图但已有材料足以说明操作时，直接按场景 SOP 制作示意图，照常走配图审阅，不额外索要生图许可。仅能用原始证据填写的结果栏无材料则留空；示意图不得标为个人实测或用于通过课程实测项。
+**按用户委托划定范围。** 需要呈现命令行运行结果时，即使最终只交 Word，也默认在 `PLAN_STOP` 批准后走 `task.execute`：选择兼容的本地环境，按需求跑完整流程，不用最小样例代替；保存日志、真实输出和生成文件，再交给图像模块。普通终端和 VMware 风格终端同样适用，[执行 SOP](modules/task.md#本地完整执行与配图取材)定义取材。不要为报告走 GitHub 选源或创建 `task.build`；显式要求不执行、只据既有材料制作或只有静态图位时，在批准前从 DAG 移除执行及输入依赖并 `sync`、`validate`。
 
-使用托管 `lab-report`，即使最终只要求 Word。保留 `PLAN_STOP`、配图 `VISUAL_STOP`、Word 首次验收、打包及 `DELIVERY_STOP`。只整理已有材料和制作配图，不建立 `task.execute` 或 `task.build`，不运行报告里的命令，也不查找或操作虚拟机。配图按[图像路由](modules/image.md)，Word 按[报告验收与交付](modules/office/word.md#report-handoff)。用户反馈按托管修订流程处理，不直接修改已登记或已冻结的交付物。
+Word 实操报告走托管 `lab-report`；其他交付若需先执行再制图，也在选用配方或自定义 DAG 中声明这一依赖。保留 `PLAN_STOP`、`VISUAL_STOP`、Word 首次验收、打包及 `DELIVERY_STOP`，仍只省最终重复复检。计划列清实际运行的范围、预期产物和图位，逐图记录取材来源。缺个人或指定环境的原始取证材料不等于缺本地运行结果；按[需求映射规则](references/acceptance-contracts.md#word-报告范围与课程验收)分开处理。本地运行失败先修复；仍不能完成时记录并按托管修订处理，不用生成图替代成功产物，不把重制图当个人实测或 VMware 原始截图。用户反馈按托管修订流程处理。
 
 Use **direct mode** only when all of these are true:
 
@@ -175,7 +175,7 @@ When unsure, do not inflate a clearly small request. Choose managed mode only wh
 
 1. Inspect the request and all supplied files before asking discoverable questions.
 2. Choose the closest recipe:
-   - `lab-report`: image → office(word) → package，用于非开发类实验报告；不执行实验。
+   - `lab-report`: task.execute → image → office(word) → package；命令行任务先本地完整运行，纯静态或明确不运行时按上述规则调整。
    - `report-and-slides`: image → office(word) + office(ppt) → package
    - `project-delivery`: GitHub discovery → build → image → package
    - `project-and-report`: GitHub discovery → build → image → office(word) → package
@@ -204,8 +204,10 @@ python scripts/autoflow.py init \
 
 5. Read the generated files from `<request-file-dir>/.autoflow/config/`: `workflow.json`, `run_state.json`, `artifact_manifest.json`, `requirement_map.json`, `delivery_review.json`, and `WORK_PLAN.md`.
 6. If `auto` was used, inspect `workflow.json.recipe_selection`, including its matched signals and reason. Keep the recommended recipe when it fits; if it selected `custom`, replace its steps with the actual DAG before asking for approval.
-7. Fill every `.autoflow/config/WORK_PLAN.md` section. Map in-scope deliverable requirements to declared evidence in `.autoflow/config/requirement_map.json`; for Word-only coursework, [separate external course criteria](references/acceptance-contracts.md#word-报告范围与课程验收) and record the decision for each figure slot before requesting approval.
-8. After editing workflow steps, synchronize the still-unstarted state and validate the configuration:
+7. Fill every `.autoflow/config/WORK_PLAN.md` section. Map in-scope deliverable requirements to declared evidence in `.autoflow/config/requirement_map.json`; use the requirement-map field `acceptance` (not `acceptance_criteria`); for Word-only coursework, [separate external course criteria](references/acceptance-contracts.md#word-报告范围与课程验收) and record the decision for each figure slot before requesting approval.
+8. **在 `PLAN_STOP` 前把取材方式写进 DAG，不只写在聊天计划里。** 命令行实操报告的终端图走 `image.ai`，消费 `task.execute` 的真实日志和产物；没有其他图种时，仅声明 `ai`。开发交付要求实际网页截图时，先 `task.build` 并启动、验证应用，再由依赖 `build` 的 `image.capture` 用真实浏览器采集；计划写清访问地址或启动方式、页面和功能状态，以及截图对应的验收项。仅需要网页截图时把主 `action` 设为 `capture`，移除未使用的 `actions`、图像专用后端；若同时有示意图或架构图，才为实际所需图种声明附加动作。浏览器截图失败时修复运行或采集问题，不用 AI 图替代。
+
+   After editing workflow steps, synchronize the still-unstarted state and validate the configuration:
 
 ```bash
 python scripts/autoflow.py sync --workflow <request-file-dir>/.autoflow/config/workflow.json
@@ -220,7 +222,7 @@ python scripts/autoflow.py review \
   --gate plan
 ```
 
-Do not ask only “approve?” or “continue?”. Tell the user the goal, scope, recipe, ordered steps, expected outputs, important decisions/risks, and the absolute `WORK_PLAN.md` path. After explicit approval, record it:
+Do not ask only “approve?” or “continue?”. Tell the user the goal, scope, recipe, ordered steps, expected outputs, important decisions/risks, and the absolute `WORK_PLAN.md` path. 有运行配图时，同步展示[逐图取材与可见验收条件](references/acceptance-contracts.md#运行配图的逐图验收)。After explicit approval, record it:
 
 ```bash
 python scripts/autoflow.py approve \

@@ -118,6 +118,17 @@ class AutoFlowTestCase(unittest.TestCase):
         save_run(state, manifest, paths)
         return workflow_path, workflow, state, manifest, paths
 
+    def test_plan_review_shows_image_actions_and_input_evidence(self):
+        _, workflow, state, manifest, paths = self.init("lab-report")
+        state["gates"]["plan"].update(active=True, status="pending")
+        with patch("autoflow_core.workflow_capabilities", return_value=workflow["capabilities"]):
+            review = gate_review_packet(workflow, state, manifest, paths, "plan")
+        image = next(step for step in review["summary"]["steps"] if step["id"] == "image")
+        self.assertEqual(image["operation"], "image.ai")
+        self.assertIn("ai", image["actions"])
+        self.assertEqual(image["needs"], ["execute"])
+        self.assertIn("task.run_artifacts", image["inputs"])
+
     def make_routing_capabilities_available(self, workflow):
         image = workflow.get("capabilities", {}).get("image", {})
         for action in image.get("actions", {}).values():
@@ -398,7 +409,23 @@ class AutoFlowTestCase(unittest.TestCase):
 
     def test_visual_stop_blocks_word_until_user_approval(self):
         _, workflow, state, manifest, paths = self.init("lab-report")
-        self.assertFalse(any(step["module"] == "task" for step in workflow["steps"]))
+        execute, image, word, package = workflow["steps"]
+        self.assertEqual((execute["module"], execute["action"]), ("task", "execute"))
+        self.assertEqual(image["needs"], ["execute"])
+        self.assertTrue(set(execute["outputs"]).issubset(image["inputs"]))
+        self.assertIn("task.result", word["inputs"])
+        self.assertEqual(package["inputs"], ["office.document"])
+        self.assertEqual(refresh_ready(workflow, state), ["execute"])
+        transition_step(workflow, state, manifest, paths, "execute", "running", "本地运行", {})
+        result = self.make_artifact("task.json", '{"status":"passed"}')
+        with self.assertRaises(AutoFlowError):
+            transition_step(workflow, state, manifest, paths, "execute", "completed", "缺少产物", {"task.result": result})
+        self.assertNotIn("image", refresh_ready(workflow, state))
+        log = self.make_artifact("local-run/stdout.log", "本地运行输出")
+        transition_step(workflow, state, manifest, paths, "execute", "completed", "本地运行完成", {
+            "task.result": result, "task.run_artifacts": log.parent,
+        })
+        self.assertEqual(refresh_ready(workflow, state), ["image"])
         image_dir = self.root / "images"
         image_dir.mkdir()
         (image_dir / "screen.png").write_bytes(b"png")
@@ -1026,6 +1053,8 @@ class AutoFlowTestCase(unittest.TestCase):
         selection = recommend_recipe("帮我填 Word 实验报告，要求 VMware Linux 操作系统截图、数据库脚本运行截图和一张架构图。")
         self.assertEqual(selection["selected"], "lab-report")
         self.assertTrue(selection["signals"]["lab"])
+        self.assertIn("完整本地执行", selection["reason"])
+        self.assertIn("实际产物配图", selection["reason"])
         self.assertEqual(recommend_recipe("这是我的实验报告撰写任务")["selected"], "lab-report")
 
     def test_auto_recipe_plain_report_with_figures_stays_document(self):

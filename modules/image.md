@@ -42,11 +42,11 @@ any one unavailable blocks the step.
 | --- | --- |
 | 只要求插入已有原图或相符的本地素材 | 原样或等比缩放后交给 Office；不生成替代图，不冒充其他身份或来源。 |
 | VMware、Linux 终端或来宾系统截图 | `image.ai` → [虚拟机生图 SOP](image/vmware.md)，不根据「截图」字样查找虚拟机。 |
-| 普通应用/IDE/主机终端示意图 | `image.ai` → [提示词规则](../docs/prompts/image_prompt_rules.md)；用需求与静态素材构图，不为报告执行命令。 |
+| 普通应用/IDE/主机终端图 | `image.ai` → [提示词规则](../docs/prompts/image_prompt_rules.md)；运行结果图先消费 `task.execute` 的真实产物，纯静态示意使用需求和素材。 |
 | 已有或开发交付的网页，用户明确需要其真实页面 | `image.capture` → Playwright；不把报告里对界面的描述当成启动项目的授权。 |
 | 流程图、ER 图、统计图 | `image.diagram` 或 `image.chart`，分别走 DSL 或已有数据绘图。 |
 
-非开发类 Word 实操报告先复用匹配素材，只生成缺图。托管图像步骤照常展示成果，等待 `VISUAL_STOP` 批准后再用于 Word；不因最终只交 Word 而跳过图像审阅。
+终端运行图按 [本地完整执行 SOP](task.md#本地完整执行与配图取材)先取得结果；有明确指定的匹配原图则复用，不重复生图。托管图像步骤照常展示成果，等待 `VISUAL_STOP` 批准后再用于 Word。
 
 按路由读取必要的操作说明：
 
@@ -56,7 +56,7 @@ any one unavailable blocks the step.
   Run the redacted `autoflow.py env-check --json` preflight once per batch.
   The default policy uses one upstream probe and at most two generation
   attempts per image; increase limits only for a known flaky upstream.
-  报告用的终端图只用需求、静态素材和已有输出。明确委托的独立实际执行产物可作输入；不得为配图补跑命令。
+  运行结果图按图位读取 `task.result` 及 `task.run_artifacts`，使用真实命令、路径、数值、输出或产物，不把预期结果画成成功。不在图片步骤重跑命令；优先让模型生成画面，再用确定性等宽排版叠加脱敏后的真实终端文字，或逐字核对成图。
 - `consistency_group` 使用以下一致性流程；VMware 的首张图默认纯文生成，属于一致性组时仍要等待首图确认：
   Generate only `ep1` and show it to the
   user; wait for explicit approval before generating anything else; then edit
@@ -105,4 +105,4 @@ After generation, preserve the route-specific report, source files for diagrams/
 
 Reject blurry text, mosaics, malformed UI, inconsistent scene identity, unreadable diagrams, and charts without labels or data provenance.
 
-生成的应用和终端图可直接用于报告配图，但属于操作示意，不是运行记录。相关来源在 Word 中统一说明一次，不在每张图片上添加标签。
+生成的运行图是基于本地实跑结果制作的配图，不是原始截图；纯静态图是操作示意。相关来源在 Word 中统一说明一次，不在每张图片上添加标签。
