@@ -63,14 +63,9 @@ python scripts/capture_frontend_screenshots.py --config <capture-plan.json> --ou
 
 非开发类 Word 实操报告走托管流程，保留首次 Word 验收、配图审批、打包和交付审批；交付时只复用同一文件的验收结果，不重复做 Word 结构或 PDF 检查。
 
-#### 一致性（默认开启，按任务生效）
+#### 桌面配图一致性
 
-同一 `consistency_group` 的图按以下 SOP 执行；VMware 首图默认纯文生成：
-
-1. 只生成第一张 `ep1`，交给用户审查。
-2. 用户确认 `ep1` 后才能继续生成后续图片。
-3. 后续每张图都以 `ep1` 本身作为 `reference_image` 做 edit，不使用上一张图。
-4. 每次 edit 的提示词都明确写出两条：保持参考图的桌面背景不变；仅把终端内容改成当前图片所需的内容。
+VMware 首图默认纯文生图：生成完整桌面，排入真实运行输出后才算成图。组内沿用同一桌面构图，默认做完一批再送 `VISUAL_STOP`；只有计划中明确需要选择风格时才单审可入稿首图。详见[一致性与恢复](modules/image.md#一致性与恢复)。
 
 ```bash
 python scripts/generate_images.py --config <prompt-config.json>

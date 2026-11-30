@@ -57,16 +57,7 @@ any one unavailable blocks the step.
   The default policy uses one upstream probe and at most two generation
   attempts per image; increase limits only for a known flaky upstream.
   运行结果图按图位读取 `task.result` 及 `task.run_artifacts`，使用真实命令、路径、数值、输出或产物，不把预期结果画成成功。不在图片步骤重跑命令；优先让模型生成画面，再用确定性等宽排版叠加脱敏后的真实终端文字，或逐字核对成图。
-- `consistency_group` 使用以下一致性流程；VMware 的首张图默认纯文生成，属于一致性组时仍要等待首图确认：
-  Generate only `ep1` and show it to the
-  user; wait for explicit approval before generating anything else; then edit
-  every later image with `ep1` as its `reference_image` (never the previous
-  image); and in each later prompt state both directions — keep the reference
-  desktop background unchanged, change only the terminal content. Read
-  [consistency mode](../references/image-routing-taxonomy.md#consistency-mode-default-on).
-  A single user-supplied image edited in place is not a `consistency_group` and
-  needs no `ep1` approval: edit that one image directly with it as its own
-  `reference_image`.
+- 同一桌面的一致性与中断恢复按[下文](#一致性与恢复)处理。只编辑一张用户原图不组批，不触发首图审批。
 - Web page capture (this route only): use `scripts/capture_frontend_screenshots.py` with a local
   Playwright runtime for the declared capture plan. Verify the page is real and
   locally reachable first; a missing or unreachable browser runtime is a
@@ -91,17 +82,19 @@ any one unavailable blocks the step.
   it, running the package's own `scripts/plot_templates.py` — usage knowledge
   lives in the package, AutoFlow does not re-document it. Do not invoke a
   user-level nature-figure Skill or depend on the separate source checkout.
-- Human visual review: `VISUAL_STOP` is human-only; the agent must present the
-  images and wait for explicit approval, and must never approve the gate or
-  continue downstream on its own. There is no AI or automatic pre-check:
-  every image goes straight from generation to human review, regardless of
-  route or content.
+- 先自查画面、文字与来源，再展示可入稿成图；`VISUAL_STOP` 始终由用户明确批准，自查不能代替审批。
 
-In managed mode, group a coherent review batch into one image step. Complete it with the generated directory or manifest as its artifact. A step with `gate_after: visual` activates `VISUAL_STOP`; downstream modules cannot consume the visuals until the user approves them. No automatic quality result may substitute for that approval.
+托管模式按可共同审阅的成图组完成图像步骤。`image.assets` 只登记成图和必要验收清单，空底板、失败预览和生成记录分别保留在内部目录。`gate_after: visual` 在成图登记后激活，批准前 Word 不得消费这些图。
 
-In managed mode before PLAN_STOP, record every planned visual in `requirement_map.json.planned_figures` with a stable id, requirement ids, route, purpose, and expected caption. The number of generated visuals must satisfy this plan. Do not add decorative figures that prove no requirement.
+`PLAN_STOP` 前在 `requirement_map.json.planned_figures` 记录每个计划图位的 `id`、需求 ID、路由、用途和图注。VMware 图额外声明 `scene: "vmware"`，按[验收清单](image/vmware.md#托管登记)提交，避免空图或漏图触发审批。
 
-After generation, preserve the route-specific report, source files for diagrams/charts, the capture URL or command for `capture`-route web screenshots, and any img2img fixup history. A fix creates a new artifact hash and reopens `VISUAL_STOP`.
+生成后另存各路线的记录：AI 调用报告和修图历史、图表源文件、网页采集 URL 或命令。登记后修图用 `revise` 重开受影响步骤和审批，不手改哈希。
+
+## 一致性与恢复
+
+- `consistency_group` 只约束画面一致性。默认生成并自查一张可入稿的锚图，再制作组内余图，直接送整批 `VISUAL_STOP`。后续可复用同一 AI 桌面底图做等宽排版，或以锚图本身作 `reference_image`，要求保持桌面、只改终端内容；不逐张链式引用。
+- 仅在确需用户选风格、且已批准的 `WORK_PLAN.md` 明示时，才额外展示可入稿首图等待确认。首图确认不代替整批 `VISUAL_STOP`，不另造正式 STOP。空底板不得用于任何审批。
+- 收到「继续」或卡片取消后，用 `status` 和产物记录恢复：`image` 仍是 `running` 就沿用本步，复用通过自查且输入未变的成图，补其余图；已 `failed`/`blocked` 则处理原因后恢复该步。已有执行产物且哈希匹配时不重跑。正式 `VISUAL_STOP` 待审就重开审阅材料并展示成图，不能把「继续」或取消当批准。
 
 Reject blurry text, mosaics, malformed UI, inconsistent scene identity, unreadable diagrams, and charts without labels or data provenance.
 

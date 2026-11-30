@@ -67,25 +67,6 @@ tried up to `IMAGE_EDIT_MAX_RETRIES` times. Only after those attempts fail does
 `IMAGE_EDIT_FALLBACK_MODEL` run, with its own retry budget. A blank fallback
 disables it. The result records the actual model and whether fallback ran.
 
-### Consistency mode (default on)
+### 一致性分组
 
-User-supplied image material always enters this module, even when only part of
-the picture changes (a field, a date, a line of text). Editing any user image is
-`image.ai`, not `capture` and not a new diagram.
-
-一致性流程默认启用，主要用于需要共用同一桌面背景的终端图。`consistency_group` 标明哪些图片属于同一组；VMware 首图默认纯文生成，组内仍执行 `ep1` 审阅。
-
-SOP when consistency mode is on:
-
-1. Generate only the first image (`ep1`) of the group and show it to the user.
-   Do not generate the rest.
-2. Wait for explicit user approval of `ep1`. A passing validation, a batch that
-   finished, or silence is not approval.
-3. Generate every later image as an edit whose `reference_image` is `ep1`
-   itself — never the previous image, never a chain of edits.
-4. In each later prompt, state both instructions explicitly: keep the reference
-   image's desktop background unchanged, and change only the terminal content to
-   what the current image needs.
-
-Skipping step 2 breaks the group: later images inherit an unapproved background
-and every downstream edit has to be redone.
+用户只改一张已有图的局部时，仍走 `image.ai`，不重抓、不重画，也不组批。多图共用桌面时，`consistency_group` 不意味着要额外审批首图，按[图像模块的一致性与恢复规则](../modules/image.md#一致性与恢复)执行。

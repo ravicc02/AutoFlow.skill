@@ -439,6 +439,67 @@ class AutoFlowTestCase(unittest.TestCase):
         approve_gate(workflow, state, manifest, paths, "visual", "User approved the displayed screenshots")
         self.assertIn("word", refresh_ready(workflow, state))
 
+    def test_vmware_batch_resume_rejects_unfinished_figures(self):
+        from PIL import Image
+
+        workflow_path, workflow, state, manifest, paths = self.init("lab-report")
+        data = load_json(paths["requirement_map"])
+        data["planned_figures"] = [
+            {"id": key, "route": "ai", "scene": "vmware", "requirement_ids": ["R1"]}
+            for key in ("linux-start", "linux-result")
+        ]
+        save_json(paths["requirement_map"], data)
+        log = self.make_artifact("local/stdout.log", "result = 42")
+        self.complete_step(workflow, state, manifest, paths, "execute", {
+            "task.result": self.make_artifact("task.json", '{"status":"passed"}'),
+            "task.run_artifacts": log.parent,
+        })
+        transition_step(workflow, state, manifest, paths, "image", "running", "开始制图", {})
+        save_run(state, manifest, paths)
+        batch = self.root / "ready-images"
+        batch.mkdir()
+        first = batch / "linux-start.png"
+        Image.new("RGB", (160, 90)).save(first)
+
+        # 模拟会话中断后重新加载真实状态，不重复启动图像步骤或上游执行。
+        workflow, state, manifest, paths = load_run(workflow_path)
+        output = {"image.assets": batch}
+        with self.assertRaisesRegex(AutoFlowError, "vmware_review.json"):
+            transition_step(workflow, state, manifest, paths, "image", "completed", "只有底板", output)
+        figures = {"linux-start": {"file": first.name, "sha256": hash_path(first), "scene_passed": True,
+                                  "content_passed": True}}
+        review_path = batch / "vmware_review.json"
+        save_json(review_path, {"figures": figures})
+        with self.assertRaisesRegex(AutoFlowError, "linux-result"):
+            transition_step(workflow, state, manifest, paths, "image", "completed", "缺图", output)
+        second = batch / "linux-result.png"
+        Image.new("RGB", (160, 90)).save(second)
+        figures["linux-result"] = {"file": second.name, "sha256": hash_path(second),
+                                   "scene_passed": True, "content_passed": False}
+        save_json(review_path, {"figures": figures})
+        with self.assertRaisesRegex(AutoFlowError, "content_passed"):
+            transition_step(workflow, state, manifest, paths, "image", "completed", "正文仍为空", output)
+        figures["linux-result"]["content_passed"] = True
+        Image.new("RGB", (160, 100)).save(second)
+        save_json(review_path, {"figures": figures})
+        with self.assertRaisesRegex(AutoFlowError, "hash"):
+            transition_step(workflow, state, manifest, paths, "image", "completed", "文件已变", output)
+        figures["linux-result"]["sha256"] = hash_path(second)
+        save_json(review_path, {"figures": figures})
+        with self.assertRaisesRegex(AutoFlowError, "16:9"):
+            transition_step(workflow, state, manifest, paths, "image", "completed", "比例不符", output)
+        self.assertEqual(state["steps"]["image"]["status"], "running")
+        self.assertFalse(state["gates"]["visual"]["active"])
+        Image.new("RGB", (160, 90)).save(second)
+        figures["linux-result"]["sha256"] = hash_path(second)
+        save_json(review_path, {"figures": figures})
+        transition_step(workflow, state, manifest, paths, "image", "completed", "整批完成", output)
+        self.assertEqual(state["steps"]["execute"]["attempts"], 1)
+        self.assertEqual(state["steps"]["image"]["attempts"], 1)
+        self.assertEqual(state["gates"]["visual"]["status"], "pending")
+        self.assertNotIn("word", refresh_ready(workflow, state))
+        self.assertEqual(gate_review_packet(workflow, state, manifest, paths, "visual")["gate"], "visual")
+
     def test_github_candidates_activate_source_stop(self):
         _, workflow, state, manifest, paths = self.init("project-delivery")
         refresh_ready(workflow, state)

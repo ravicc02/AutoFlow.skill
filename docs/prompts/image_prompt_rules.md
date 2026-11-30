@@ -40,16 +40,7 @@ redraw it as a diagram.
 
 ## Consistency mode
 
-需要统一桌面背景时，按 `consistency_group` 执行以下流程。VMware 首图默认纯文生成；纯文生成不是跳过首图审阅的理由。
-
-1. Generate only the first image `ep1` and show it to the user.
-2. Wait for explicit approval of `ep1` before generating the rest.
-3. For every later image, set `reference_image` to `ep1` itself — never the
-   previous image, so errors never accumulate.
-4. In every later prompt, write both instructions explicitly: keep the reference
-   image's desktop background unchanged, and change only the terminal content to
-   what the current image needs. With `reference_image` set, the prompt describes
-   the change, not the whole scene.
+需要统一桌面背景时按[一致性与恢复规则](../../modules/image.md#一致性与恢复)分组，默认不单独审批首图。VMware 首图默认纯文生成，提示词须遵循[完整桌面规格](../../modules/image/vmware.md#画布与构图规格)；后排日志时只留空终端正文，不能把整幅画布改成空终端。
 
 ## Prompt quality rules
 

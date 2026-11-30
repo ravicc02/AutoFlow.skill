@@ -1277,6 +1277,12 @@ def validate_requirement_map(
         figure_ids.add(figure_id)
         if figure.get("route") not in {"capture", "ai", "diagram", "chart"}:
             raise AutoFlowError(f"Planned figure {figure_id} has an invalid image route")
+        if figure.get("scene") == "vmware":
+            candidates = [s["id"] for s in workflow["steps"] if s.get("module") == "image"
+                          and "ai" in step_actions(s) and "image.assets" in s.get("outputs", [])]
+            step_id = figure.get("step_id", candidates[0] if len(candidates) == 1 else None)
+            if figure["route"] != "ai" or step_id not in candidates:
+                raise AutoFlowError(f"Planned VMware figure {figure_id} must map to an image.ai step via step_id")
         mapped = figure.get("requirement_ids")
         if not isinstance(mapped, list) or not mapped or not set(mapped).issubset(seen):
             raise AutoFlowError(f"Planned figure {figure_id} must map to known requirement_ids")
@@ -1811,6 +1817,60 @@ def _refresh_delivery(workflow: dict[str, Any], state: dict[str, Any]) -> None:
         state["status"] = "running" if state["gates"]["plan"]["status"] == "approved" else "planning"
 
 
+def validate_vmware_batch(
+    step: dict[str, Any], requirement_map: Path, artifacts: dict[str, Path]
+) -> None:
+    if step.get("module") != "image" or "ai" not in step_actions(step):
+        return
+    planned = [
+        f for f in load_json(requirement_map).get("planned_figures", [])
+        if f.get("scene") == "vmware" and f.get("route") == "ai"
+        and f.get("step_id", step["id"]) == step["id"]
+    ]
+    if not planned:
+        return
+    root = artifacts.get("image.assets")
+    if root is None or not root.is_dir():
+        raise AutoFlowError("VMware batches require an image.assets directory")
+    review_path = root / "vmware_review.json"
+    if not review_path.is_file() or review_path.resolve().parent != root.resolve():
+        raise AutoFlowError("VMware batch is missing vmware_review.json")
+    report = load_json(review_path)
+    figures = report.get("figures") if isinstance(report, dict) else None
+    if not isinstance(figures, dict):
+        raise AutoFlowError("vmware_review.json must contain a figures object")
+    expected = {f["id"] for f in planned}
+    if set(figures) != expected:
+        raise AutoFlowError(f"VMware figure IDs do not match the plan: {', '.join(sorted(expected ^ set(figures)))}")
+
+    from PIL import Image
+
+    used_paths = set()
+    for figure_id, item in figures.items():
+        if not isinstance(item, dict):
+            raise AutoFlowError(f"VMware figure {figure_id} review must be an object")
+        for check in ("scene_passed", "content_passed"):
+            if item.get(check) is not True:
+                raise AutoFlowError(f"VMware figure {figure_id} requires {check}=true after inspecting the final image")
+        name = item.get("file")
+        if not isinstance(name, str) or not name or Path(name).name != name:
+            raise AutoFlowError(f"VMware figure {figure_id} must name a final image directly inside image.assets")
+        path = root / name
+        if not path.is_file() or path.resolve().parent != root.resolve() or path.resolve() in used_paths:
+            raise AutoFlowError(f"VMware figure {figure_id} must use a distinct final image inside image.assets")
+        used_paths.add(path.resolve())
+        if hash_path(path) != item.get("sha256"):
+            raise AutoFlowError(f"VMware figure {figure_id} hash does not match the reviewed file")
+        try:
+            with Image.open(path) as image:
+                width, height = image.size
+                image.verify()
+        except (OSError, ValueError, SyntaxError) as exc:
+            raise AutoFlowError(f"VMware figure {figure_id} is not a readable image: {exc}") from exc
+        if abs(width * 9 - height * 16) > 8:
+            raise AutoFlowError(f"VMware figure {figure_id} must be 16:9, got {width}x{height}")
+
+
 def transition_step(
     workflow: dict[str, Any],
     state: dict[str, Any],
@@ -1872,6 +1932,7 @@ def transition_step(
         if step.get("validator") == "package_acceptance":
             validate_package_acceptance(artifacts, paths["submit"])
         validate_unpacked_final_locations(workflow, step, artifacts, paths["submit"])
+        validate_vmware_batch(step, paths["requirement_map"], artifacts)
         register_step_artifacts(workflow, manifest, step, artifacts)
     elif artifacts:
         raise AutoFlowError("--artifact may only be used when completing a step")

@@ -38,7 +38,7 @@ Ask the user to select a rank, reject all candidates, or request another search.
 
 ## VISUAL_STOP
 
-Activated by a completed visual step in managed mode. Before asking for approval, show:
+Activated by a completed visual step in managed mode. 图像步骤默认完成整批并自查后送审，空底板和失败预览不得送审。若卡片取消或收到「继续」，按[图像恢复规则](../modules/image.md#一致性与恢复)续作或重新展示待审批次，不代为批准。Before asking for approval, show:
 
 - The actual new images, rendered slides, or sampled video frames—not filenames alone.
 - Each artifact's purpose and downstream use.

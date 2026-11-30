@@ -20,7 +20,7 @@ Explicit invocation always wins: if the user asks for `autoflow`, use this Skill
 - In managed mode, treat `workflow.json` as a contract, not a narrative checklist.
 - 最终只交 Word 不等于不执行：需要命令行运行结果的任务，先在合适的本地环境完整运行并留存真实产物，再据此制图；纯填报、静态示意或只编辑已有图片不触发执行。VMware 风格是画面规格，不搜寻、启动或连接 VMware。
 - 托管模式不得从沉默推断批准；每个 STOP 先展示完整审阅材料。不得伪造实测结果或把生成示意图归为原始截图。
-- AI 图片按一致性流程执行；需要 `ep1` 审阅时不得跳过。托管配图仍须通过 `VISUAL_STOP`。
+- 托管配图默认制作并自查整批成图，再统一过 `VISUAL_STOP`。一致性组不自动增加首图审批；确需选择风格时，须在 `PLAN_STOP` 中明示，且只能展示可入稿首图，不能送审空底板。
 - 无法确定的内容或图片留空，不写占位说明；报告可用第一人称表达分析，但不写未发生的个人实操。
 - 只有用户实际要求交付可运行代码、网站、应用或系统时才创建 `task.build`；文档里的命令、脚本、操作系统不是开发交付物。
 - This is AutoFlow Schema 1.0. Do not run legacy AutoLab workflow files.

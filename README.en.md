@@ -58,14 +58,9 @@ Application, terminal, and IDE illustrations default to `image.ai`. Use the requ
 
 Word lab reports follow the managed workflow. Keep the initial Word acceptance, visual review, packaging, and delivery approval. At delivery, reuse the matching Word acceptance evidence rather than repeating structural checks or PDF rendering.
 
-#### Consistency (on by default, per task)
+#### Desktop image consistency
 
-Images in the same `consistency_group` follow this SOP. The initial VMware image defaults to text-to-image:
-
-1. Generate only the first image `ep1` and show it to the user.
-2. Wait for explicit approval of `ep1` before generating anything else.
-3. Generate every later image as an edit with `ep1` itself as `reference_image`, never the previous image.
-4. Each edit prompt states both: keep the reference desktop background unchanged, and change only the terminal content.
+The first VMware image defaults to text-to-image for the entire desktop. Add the actual local output before treating it as a finished visual. Keep the desktop consistent across the group and submit the completed batch for `VISUAL_STOP`. Review an individual finished first image only when the approved plan calls for a style choice. See [consistency and recovery](modules/image.md#一致性与恢复).
 
 ```bash
 python scripts/generate_images.py --config <prompt-config.json>
