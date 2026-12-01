@@ -86,7 +86,7 @@ any one unavailable blocks the step.
 
 托管模式按可共同审阅的成图组完成图像步骤。`image.assets` 只登记成图和必要验收清单，空底板、失败预览和生成记录分别保留在内部目录。`gate_after: visual` 在成图登记后激活，批准前 Word 不得消费这些图。
 
-`PLAN_STOP` 前在 `requirement_map.json.planned_figures` 记录每个计划图位的 `id`、需求 ID、路由、用途和图注。VMware 图额外声明 `scene: "vmware"`，按[验收清单](image/vmware.md#托管登记)提交，避免空图或漏图触发审批。
+`PLAN_STOP` 前在 `requirement_map.json.planned_figures` 记录每个计划图位的 `id`、需求 ID、路由、用途和图注。VMware 图额外声明 `scene: "vmware"`，按[场景 SOP](image/vmware.md)逐图核对终端比例与留白、正文间距和完整提示符（默认用户名 `netow`），通过后再按[托管登记](image/vmware.md#托管登记)送整批审批。
 
 生成后另存各路线的记录：AI 调用报告和修图历史、图表源文件、网页采集 URL 或命令。登记后修图用 `revise` 重开受影响步骤和审批，不手改哈希。
 
