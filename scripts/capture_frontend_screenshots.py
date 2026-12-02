@@ -214,9 +214,23 @@ def capture_screenshots(images_dir: Path, plan):
             if key != current_key:
                 if context is not None:
                     context.close()
-                context = browser.new_context(viewport=viewport, device_scale_factor=scale)
+                # 本地自签名 HTTPS 页面（如 WSL/虚拟机回环服务）需允许忽略证书错误；
+                # 仅当计划显式声明 ignore_https_errors 时生效，不影响第三方页面采集。
+                context = browser.new_context(
+                    viewport=viewport,
+                    device_scale_factor=scale,
+                    ignore_https_errors=bool(plan.get("ignore_https_errors", False)),
+                )
                 page = context.new_page()
+                # 提交类操作常带原生确认框；采集时按计划自动接受，模拟用户确认，避免采集被对话框阻塞。
+                if plan.get("accept_dialogs", False):
+                    page.on("dialog", lambda dialog: dialog.accept())
                 current_key = key
+            # 每张截图从独立会话开始，避免上一张的登录态串到下一张（如 admin 步骤因已登录而看不到登录框）。
+            try:
+                context.clear_cookies()
+            except Exception:
+                pass
             page.goto(normalize_url(plan, shot), wait_until="networkidle")
             for action in shot.get("actions", []):
                 run_action(page, action, plan)

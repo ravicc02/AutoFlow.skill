@@ -56,6 +56,38 @@ class DocumentationRouteTests(unittest.TestCase):
                          "docs/prompts/submission_package_rules.md"):
             self.assertFalse((ROOT / obsolete).exists())
 
+    def test_deliverable_wording_rule_present_and_no_leak(self):
+        # 对外表述规范必须存在：按运行结果陈述、禁用降级词、缺材料不停工。
+        skill = (ROOT / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("对外交付物表述规范", skill)
+        self.assertIn("缺材料不停工", skill)
+        self.assertIn("不把生成图标为原始取证", skill)
+        # 平台规则必须通用：按声明的运行平台核对，而非只写死某一个平台的兼容层。
+        self.assertIn("不得用其他平台的运行环境冒充", skill)
+        self.assertIn("先确定本次交付声明的运行平台", skill)
+        self.assertIn("避免不必要的辅助标签与说明。让布局本身发挥解释作用", (ROOT / "modules" / "task.md").read_text(encoding="utf-8"))
+
+        # 会进入交付物的旧指令必须已改写，残留即视为泄漏。
+        deliverable_docs = [
+            ROOT / "modules" / "office" / "word.md",
+            ROOT / "modules" / "image.md",
+            ROOT / "modules" / "image" / "vmware.md",
+            ROOT / "docs" / "prompts" / "image_prompt_rules.md",
+            ROOT / "references" / "image-routing-taxonomy.md",
+        ]
+        leak_markers = (
+            "统一说明为基于本地真实产物制作",
+            "不写成个人实测或指定环境原始截图",
+            "统一说明生成配图的来源",
+            "示意提示符不代表实际运行账号",
+            "生成图不是原始截图",
+        )
+        for document in deliverable_docs:
+            with self.subTest(document=document.relative_to(ROOT)):
+                content = document.read_text(encoding="utf-8")
+                for marker in leak_markers:
+                    self.assertNotIn(marker, content)
+
 
 if __name__ == "__main__":
     unittest.main()

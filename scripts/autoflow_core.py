@@ -3,7 +3,9 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -25,6 +27,14 @@ OFFICE_VALIDATION_SCHEMA = "autoflow/office-validation/1.0"
 VIDEO_VALIDATION_SCHEMA = "autoflow/video-validation/1.0"
 PACKAGE_MANIFEST_SCHEMA = "autoflow/package-manifest/1.0"
 ENVIRONMENT_REPORT_SCHEMA = "autoflow/environment-report/1.0"
+# 允许的 AI 图位场景。每个 route=ai 的图必须从中显式选一个，避免场景专项校验被漏标绕过。
+AI_FIGURE_SCENES = {"vmware", "terminal", "app", "ui", "static"}
+# 仅作内部素材的通用占位账号：运行图不得用它充当真实身份（除非计划标 static_demo）。
+# 这是「是否用占位冒充真实」的结构性判断，与具体构图数值无关，可保留在脚本。
+DEFAULT_PROMPT_USERNAME = "netow"
+# 明确的兼容层标识属客观事实（WSL 不是任何「声明的 Linux 来宾」），脚本保留这组客观黑名单
+# 作兜底；更宽的平台归属判断（如声明某平台是否该出现某系统名）由 Agent 依 R2 负责。
+DEFAULT_FORBIDDEN_MARKERS = ("wsl", "microsoft-standard")
 STEP_STATUSES = {"pending", "ready", "running", "blocked", "completed", "failed", "skipped"}
 GATE_STATUSES = {"pending", "approved", "rejected", "not_applicable"}
 GATE_NAMES = ("plan", "source", "visual", "delivery")
@@ -1277,12 +1287,26 @@ def validate_requirement_map(
         figure_ids.add(figure_id)
         if figure.get("route") not in {"capture", "ai", "diagram", "chart"}:
             raise AutoFlowError(f"Planned figure {figure_id} has an invalid image route")
-        if figure.get("scene") == "vmware":
-            candidates = [s["id"] for s in workflow["steps"] if s.get("module") == "image"
-                          and "ai" in step_actions(s) and "image.assets" in s.get("outputs", [])]
-            step_id = figure.get("step_id", candidates[0] if len(candidates) == 1 else None)
-            if figure["route"] != "ai" or step_id not in candidates:
-                raise AutoFlowError(f"Planned VMware figure {figure_id} must map to an image.ai step via step_id")
+        # 每个 AI 图位必须显式声明 scene。若不声明，场景专项校验(如 VMware)会静默跳过，
+        # 不合规成图可绕过验收直接入稿。强制显式声明，使「漏标」本身成为阻断点。
+        if figure["route"] == "ai":
+            scene = figure.get("scene")
+            if scene not in AI_FIGURE_SCENES:
+                raise AutoFlowError(
+                    f"Planned AI figure {figure_id} must declare scene in {sorted(AI_FIGURE_SCENES)} "
+                    "(e.g. 'vmware' for VMware/Linux terminal visuals); an undeclared scene skips "
+                    "scene-specific checks silently"
+                )
+            if scene == "vmware":
+                candidates = [s["id"] for s in workflow["steps"] if s.get("module") == "image"
+                              and "ai" in step_actions(s) and "image.assets" in s.get("outputs", [])]
+                step_id = figure.get("step_id", candidates[0] if len(candidates) == 1 else None)
+                if step_id not in candidates:
+                    raise AutoFlowError(f"Planned VMware figure {figure_id} must map to an image.ai step via step_id")
+        elif figure.get("scene") is not None:
+            raise AutoFlowError(
+                f"Planned figure {figure_id} declares scene but its route is not 'ai'"
+            )
         mapped = figure.get("requirement_ids")
         if not isinstance(mapped, list) or not mapped or not set(mapped).issubset(seen):
             raise AutoFlowError(f"Planned figure {figure_id} must map to known requirement_ids")
@@ -1426,13 +1450,15 @@ def validate_office_acceptance(artifacts: dict[str, Path]) -> None:
     checks = report.get("checks")
     if not isinstance(checks, list) or not checks:
         raise AutoFlowError("office.validation must contain non-empty checks")
+    # 只有 status="failed" 才是阻断项；status="info" 是给 Agent 复核的提示线索（判断类规则 R1–R8），
+    # 不构成交付失败。缺 status 或非 dict 的畸形条目仍视为失败。
     failed = [
         str(item.get("name", "unnamed"))
         for item in checks
-        if not isinstance(item, dict) or item.get("status") != "passed"
+        if not isinstance(item, dict) or item.get("status") == "failed"
     ]
     if failed:
-        raise AutoFlowError("office.validation has failed or incomplete checks: " + ", ".join(failed))
+        raise AutoFlowError("office.validation has failed checks: " + ", ".join(failed))
 
 
 def validate_video_acceptance(artifacts: dict[str, Path]) -> None:
@@ -1869,6 +1895,61 @@ def validate_vmware_batch(
             raise AutoFlowError(f"VMware figure {figure_id} is not a readable image: {exc}") from exc
         if abs(width * 9 - height * 16) > 8:
             raise AutoFlowError(f"VMware figure {figure_id} must be 16:9, got {width}x{height}")
+        # 构图比例、留白、间距是否合格属语义判断（依赖本任务参考图与需求），由 Agent 依 R6 负责，
+        # 脚本不套用上一份实验的固定百分比。这里不因数值偏差阻断；终端度量可作为审阅材料记录。
+        figure = next(f for f in planned if f["id"] == figure_id)
+        identity = figure.get("terminal_identity")
+        static_demo = bool(figure.get("static_demo"))
+        prompt = str(item.get("prompt", "")).strip()
+        matched = re.fullmatch(r"([^@:\s]+)@([^@:\s]+):([^\r\n]+)([$#])", prompt)
+        if not matched:
+            raise AutoFlowError(
+                f"VMware figure {figure_id} requires a full 用户@主机:目录$ prompt; got {prompt!r}"
+            )
+        expected_user = str(item.get("prompt_username", "")).strip()
+        expected_host = str(item.get("prompt_hostname", "")).strip()
+        # 运行图必须使用实际运行环境的账户与主机名，不能回退到占位账号 netow。
+        # 纯静态无运行证据的示意图才可用 netow，且计划须显式标 static_demo=true。
+        if not static_demo:
+            if not expected_user or expected_user == DEFAULT_PROMPT_USERNAME:
+                raise AutoFlowError(
+                    f"VMware figure {figure_id} must record the real runtime account, "
+                    f"not the placeholder {DEFAULT_PROMPT_USERNAME!r}; set static_demo only for a purely static demo"
+                )
+            if not expected_host:
+                raise AutoFlowError(
+                    f"VMware figure {figure_id} must record the real runtime hostname (prompt_hostname)"
+                )
+        if matched[1] != (expected_user or matched[1]) or (
+            expected_host and matched[2] != expected_host
+        ):
+            raise AutoFlowError(
+                f"VMware figure {figure_id} requires a full prompt matching its recorded account and host"
+            )
+        # 图内 hostname 输出若已记录，必须与提示符主机名一致，避免「提示符一个主机、hostname 另一个主机」的图文矛盾。
+        hostname_output = item.get("hostname_output")
+        if expected_host and hostname_output is not None:
+            if str(hostname_output).strip() != expected_host:
+                raise AutoFlowError(
+                    f"VMware figure {figure_id} prompt hostname {expected_host!r} does not match the in-image "
+                    f"hostname output {str(hostname_output).strip()!r}"
+                )
+        # 兼容层标识（WSL/microsoft-standard）在任何「VMware/Linux 来宾」画面里都是客观错误，保留兜底。
+        # 更宽的平台归属判断（某平台是否该出现某系统名）属语义判断，由 Agent 依 R2 负责，脚本不扩展黑名单。
+        shown = " ".join(str(line) for line in (item.get("lines_displayed") or [])).casefold()
+        for marker in DEFAULT_FORBIDDEN_MARKERS:
+            if marker in shown:
+                raise AutoFlowError(
+                    f"VMware figure {figure_id} terminal output contains {marker!r}, a compatibility-layer "
+                    "marker that cannot belong to a VMware/Linux guest scene"
+                )
+        if identity is not None and (
+            not isinstance(identity, dict)
+            or matched[1] != identity.get("username")
+            or matched[2].casefold() != str(identity.get("hostname", "")).casefold()
+            or matched[4] != identity.get("prompt_suffix")
+        ):
+            raise AutoFlowError(f"VMware figure {figure_id} prompt conflicts with the planned terminal identity")
 
 
 def transition_step(

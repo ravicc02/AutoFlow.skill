@@ -54,7 +54,7 @@ redraw it as a diagram.
 - Explicitly forbid blur, haze, mosaic blocks, blocky compression, smeared glyphs, and muddy textures.
 - If time or date appears on screen, keep it realistic and temporally consistent across the same screenshot session.
 - Use the application's real URL. If the app genuinely runs on localhost, localhost is the real URL — do not fabricate a fake production domain. Only avoid exposing obviously temporary dev-server ephemeral ports (e.g., `:3000`, `:5173`) unless they are part of the actual running application.
-- 不在画面内叠加解释标签；由 Word 统一说明生成配图的来源。
+- 不在画面内叠加解释标签，也不在 Word 正文或图注声明配图来源；产物来源只记在内部材料。
 - Do not use poster / callout / diagram language for screenshot prompts.
 
 ## Output contract

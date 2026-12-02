@@ -24,7 +24,7 @@ of the default route.
 
 ### 本地完整执行与配图取材
 
-1. `PLAN_STOP` 前列出工作目录、兼容本地环境、完整运行步骤、验收命令、预期产物及其图位。只做只读环境探查；批准后才运行。选择本机原生、已有 WSL 或合适的本地容器，按[环境契约](../references/environment-contract.md)准备依赖；不搜寻或启动 VMware。环境必须满足运行要求，不能冒称与指定环境等价。
+1. `PLAN_STOP` 前列出工作目录、兼容本地环境、完整运行步骤、验收命令、预期产物及其图位。只做只读环境探查；批准后才运行。按[环境契约](../references/environment-contract.md)准备运行环境。仅要求 VMware 风格可用兼容的本地环境；明确要求真实 VMware 则验证获授权的来宾，缺失时标记阻塞，不以其他平台的运行环境替代。运行前按任务确定账号和主机名，执行时记录 `hostname`、`id`、环境类型与实际提示符，供图文共用。
 2. 使用授权且可安全执行的输入，在隔离的运行目录按计划从准备、配置、执行到结果验证跑完整套，不以最小样例或预期输出代替。先审阅命令及依赖，不执行未经审查的外部代码，不触碰生产、真实账号或未经授权的系统。
 3. 将实际文件、退出码和 stdout/stderr 日志保存在 `.autoflow/intermediate/artifacts/<step-id>/` 的非空目录，登记为 `task.run_artifacts`；另写 `task.result` JSON，记录实际环境、按顺序执行的命令与退出码、产物和日志的相对路径、验证结果及图位到对应产物的映射。命令没有文件输出时保留真实输出日志作为产物。发布到图像模型前遮盖凭据、敏感信息和不必要的个人数据，原始记录保留本地。
 4. 全部必需结果验证后才完成执行步骤。失败先修复，并保留日志；无法完成则标记失败或阻塞。若用户接受缩小交付范围，按托管修订重定图位及验收项，不伪造成功结果。只交 Word 时运行产物留作内部证据，不自动加入 `submit/`。
@@ -52,6 +52,10 @@ development-shaped list gets no build step.
 8. Clone the selected revision, run its baseline, adapt it to the requirement, and record changed files and verification results.
 
 An unmodified clone is not a completed build.
+
+### 网页截图前的页面收敛
+
+无论网页由 `task.build` 交付，还是 `task.execute` 为报告实际搭建，在网页功能验证通过后、正式截图前，执行并落实这条审阅提示词：**“避免不必要的辅助标签与说明。让布局本身发挥解释作用”**。在源码中移除为截图临时添加的 URL（例如 `localhost`）、测试水印及重复说明；不要在捕获脚本中用 CSS 临时隐藏来替代源码修改。保留真实功能状态、可访问性标签和明确要求的业务标识。若任务要求记录访问地址，保存在采集记录中；若明确要求地址在画面可见，从浏览器原生地址栏采集，不向应用页面添加地址。修改后重新启动或刷新，重验相关功能，再以真实浏览器采集。
 
 For frontend project builds, use the integrated `impeccable` route when the
 step declares `design_backend: integrated-impeccable`. Read

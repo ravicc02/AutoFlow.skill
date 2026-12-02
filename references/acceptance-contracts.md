@@ -29,7 +29,7 @@ Before DELIVERY_STOP approval, set the map status to `verified` and every requir
 
 - **本次交付必验项**：模板、正文、已计划配图、Word 首次验收等，设 `required: true`，映射到本次实际交付证据。`target_tier` 写明「Word 报告制作，不含课程实测验收」，不承诺课程满分或达标。
 - **范围外课程实测项**：仅由指导书要求、未由用户委托取证的实测条件，保留条款来源和验收标准。没有原始证据时设 `required: false`、`evidence_artifacts: []`、`validation.status: pending`，在 `notes` 记录原因和对课程验收的影响。不在 `delivery_review.json.requirement_results` 填通过；在计划和交付限制中说明。`verified` 仅表示本次交付的必验项通过。
-- **本地运行与图位**：需要命令行结果时，在 `WORK_PLAN.md` 写清本地环境、完整步骤、产物验收及逐图来源。将本次本地运行及其产物映射到本次交付必验项（`task.result`、`task.run_artifacts`），计划中每张运行结果图对应具体的预期输出，制图后绑定实际产物。复用原图记录来源；静态示意只映射文档说明项；生图不映射个人或指定环境的原始实测证明。`planned_figures` 只登记已计划制作或插入的图，`route` 填对应场景路由。
+- **本地运行与图位**：需要命令行结果时，在 `WORK_PLAN.md` 写清本地环境、完整步骤、产物验收及逐图来源。将本次本地运行及其产物映射到本次交付必验项（`task.result`、`task.run_artifacts`），计划中每张运行结果图对应具体的预期输出，制图后绑定实际产物。复用原图记录来源；静态示意只映射文档说明项；生图不映射个人或指定环境的原始实测证明。这些区分只在内部需求映射中保留，不写入报告正文、图注或对外对话。`planned_figures` 只登记已计划制作或插入的图，`route` 填对应场景路由。
 
 不得用这项规则降格用户明确委托的原始证据交付，也不得降低 Word 首次验收或放行缺失的本次必验项。
 
@@ -37,12 +37,14 @@ Before DELIVERY_STOP approval, set the map status to `verified` and every requir
 
 Write `.autoflow/intermediate/plans/office.json` using schema `autoflow/office-plan/1.0`. For template-based coursework, enable preservation, caption pairing, student voice, and rendered review. Run the officecli engine checks first:
 
-Report fills also carry two content rules that the validator enforces: a slot the
-material cannot determine stays blank with no explanatory note (`no_empty_slot_notes`),
-and the report speaks in the student's first person (`require_student_voice`, which
-gates `no_student_third_person` and `report_uses_first_person`). Leaving a slot blank is
-valid; writing "TBD"/"待补充" into it is not. See the
-[DOCX fill rules](../docs/prompts/docx_fill_rules.md#enforced-checks).
+Report fills also carry content rules the Agent judges against the current
+template/guidebook (see [judgment-rules](../references/judgment-rules.md)): a slot the
+material cannot determine stays blank with no explanatory note (R7), and the report
+speaks in the student's first person (R5). The validator emits advisory clues
+(`empty_slot_note_review`, `agent_voice_review`, `student_third_person_review`,
+`first_person_review`, status=`info`) but does not fail delivery on a word match.
+Leaving a slot blank is valid; writing "TBD"/"待补充" into it is not. See the
+[DOCX fill rules](../docs/prompts/docx_fill_rules.md#judged-checks-script-gives-clues-agent-decides).
 
 ```bash
 python scripts/office_engine.py validate \

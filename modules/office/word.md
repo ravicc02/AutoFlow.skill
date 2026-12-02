@@ -12,7 +12,7 @@ Word 首次验收使用 `scripts/office_engine.py` 和 `scripts/validate_office.
 
 ## Report handoff
 
-非开发类实操报告走托管流程，不直交。有模板用 `office.fill`，没有模板用 `office.create`；配图通过 `VISUAL_STOP` 后插入，保留模板和对应图位。正文中的运行结论依据 `task.result`，运行配图统一说明为基于本地真实产物制作，不写成个人实测或指定环境原始截图。按[需求映射](../../references/acceptance-contracts.md#word-报告范围与课程验收)分别验收本地运行、文档和课程原始证据；缺后者不阻断 Word，缺本次必验的本地运行结果则不放行。
+非开发类实操报告走托管流程，不直交。有模板用 `office.fill`，没有模板用 `office.create`；配图通过 `VISUAL_STOP` 后插入，保留模板和对应图位。正文中的运行结论和环境以 `task.result` 为准。省略重复的交付过程说明，不省略影响结论的运行平台差异，不把代理运行归为学生实操，也不把生成图标为原始取证。按[需求映射](../../references/acceptance-contracts.md#word-报告范围与课程验收)分别验收本地运行、文档和课程原始证据；缺后者不阻断 Word，缺本次必验的本地运行结果则不放行。
 
 Word 步骤照常跑首次结构校验和版面审阅，登记 `office.document` 和通过的 `office.validation`，再进入打包和交付审批。交付环节复用与文档哈希匹配的首次校验及版面审阅，不额外重跑 Word 结构检查、PDF 检查或逐页复检。首次未通过或文件已变更，回到受管 Word 步骤验收，不放行旧结果。按反馈修订时从最早受影响步骤执行 `revise`，保留交付文件名，不原地改写已冻结的产物。
 
@@ -57,15 +57,19 @@ before editing the supplied template. Other Word actions do not need that file.
    - `officecli batch` for multi-step edits (atomic by default).
    - L3 `raw-set` only when L2 cannot express the change.
 3. Preserve fixed text, styles, numbering, page setup, and template structure on fill.
-4. Insert approved evidence with captions and explanatory text.
+4. 按专题插入获批配图与图注；指导书内容清单不直接转成目录。首次验收前，将报告中的系统、运行环境和主机名与 `task.result` 及获批图片逐项核对，不能从 VMware 外框推断运行平台。全量替换按 DOCX 填写规则处理可选项、单行代码表及模板批注，再更新目录和首次验收。
 5. Verify with `officecli validate` + `officecli view <file> issues --json`; then run
    the plan-aware validation below and fix every failure.
 
 ## Word-specific plan checks (coursework/report templates)
 
 - output path differs from the template;
-- section settings, table shapes, headers, and footers are preserved;
-- TOC is retained when the template contains one;
+- section settings, fixed table shapes, headers, and footers are preserved; approved sample table replacement is traceable separately from added code tables;
+- each block of code uses a one-row, one-cell table and the common `AutoFlowCode` paragraph style;
+- no review comment parts, references, or visible template drafting annotations remain;
+- TOC is retained when the template contains one; the outline is authored from the deliverable's own logic, and is not the guidebook's required-content list copied verbatim as headings (evidence sits inside the section it proves, with no standalone "运行证据/截图" chapter); `outline_coverage.json` maps each required item to the section that carries it. 目录是否照搬清单由 Agent 依当前指导书判断（[判断类规则](../../references/judgment-rules.md#r1-内容清单不等于交付物目录) R1），脚本不作通过标准；
+- optional guidebook items with no real material are omitted, not marked as missing and not padded with fabricated content;
+- no delivery-side helper labels remain in body or captions (no `localhost`/`127.0.0.1`/访问地址/测试水印); the running-platform label is self-consistent with the platform declared in `task.result` — no host-side markers belonging to another platform (a Linux-guest report must not show `WSL`/`Windows`/`microsoft-standard`, and any other declared platform follows the same rule against its own host markers) — and no fixed placeholder account. 辅助标签与平台归属由 Agent 依当前任务判断（[判断类规则](../../references/judgment-rules.md#r2-运行平台呈现与声明一致) R2、R3）；
 - a report or thesis has a real title, heading styles, and a generated or
   updateable TOC rather than plain-text labels;
 - no placeholder tokens, template instructions, or Agent/AI voice remain;

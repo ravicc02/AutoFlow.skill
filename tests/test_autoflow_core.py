@@ -35,6 +35,7 @@ from autoflow_core import (  # noqa: E402
     validate_run,
     validate_capabilities,
     validate_environment_report,
+    validate_office_acceptance,
     validate_package_acceptance,
     validate_unpacked_final_locations,
     validate_video_acceptance,
@@ -202,6 +203,24 @@ class AutoFlowTestCase(unittest.TestCase):
             },
         )
         return {"office.document": document, "office.validation": report}
+
+    def test_office_acceptance_allows_info_but_blocks_failed(self):
+        # 判断类规则产出 status=info 的提示线索不阻断交付；只有 status=failed 阻断。
+        artifacts = self.make_office_artifacts()
+        report_path = artifacts["office.validation"]
+        report = load_json(report_path)
+        report["checks"] = [
+            {"name": "test_validation", "status": "passed", "evidence": "fixture"},
+            {"name": "delivery_note_review", "status": "info", "evidence": "advisory"},
+            {"name": "outline_review", "status": "info", "evidence": "advisory"},
+        ]
+        save_json(report_path, report)
+        validate_office_acceptance(artifacts)  # 不应抛异常
+
+        report["checks"] = [{"name": "no_review_comments", "status": "failed", "evidence": "comment remains"}]
+        save_json(report_path, report)
+        with self.assertRaisesRegex(AutoFlowError, "failed checks"):
+            validate_office_acceptance(artifacts)
 
     def prepare_delivery_review(self, workflow, manifest, paths):
         requirement_map = load_json(paths["requirement_map"])
@@ -466,8 +485,10 @@ class AutoFlowTestCase(unittest.TestCase):
         output = {"image.assets": batch}
         with self.assertRaisesRegex(AutoFlowError, "vmware_review.json"):
             transition_step(workflow, state, manifest, paths, "image", "completed", "只有底板", output)
+        ident = {"prompt_username": "student", "prompt_hostname": "JAVAdxm-24软件2班-202408764210",
+                 "prompt": "student@JAVAdxm-24软件2班-202408764210:~$"}
         figures = {"linux-start": {"file": first.name, "sha256": hash_path(first), "scene_passed": True,
-                                  "content_passed": True}}
+                                  "content_passed": True, **ident}}
         review_path = batch / "vmware_review.json"
         save_json(review_path, {"figures": figures})
         with self.assertRaisesRegex(AutoFlowError, "linux-result"):
@@ -475,7 +496,7 @@ class AutoFlowTestCase(unittest.TestCase):
         second = batch / "linux-result.png"
         Image.new("RGB", (160, 90)).save(second)
         figures["linux-result"] = {"file": second.name, "sha256": hash_path(second),
-                                   "scene_passed": True, "content_passed": False}
+                                   "scene_passed": True, "content_passed": False, **ident}
         save_json(review_path, {"figures": figures})
         with self.assertRaisesRegex(AutoFlowError, "content_passed"):
             transition_step(workflow, state, manifest, paths, "image", "completed", "正文仍为空", output)
@@ -499,6 +520,53 @@ class AutoFlowTestCase(unittest.TestCase):
         self.assertEqual(state["gates"]["visual"]["status"], "pending")
         self.assertNotIn("word", refresh_ready(workflow, state))
         self.assertEqual(gate_review_packet(workflow, state, manifest, paths, "visual")["gate"], "visual")
+
+    def test_vmware_batch_rejects_placeholder_identity_and_platform(self):
+        from PIL import Image
+
+        workflow_path, workflow, state, manifest, paths = self.init("lab-report")
+        data = load_json(paths["requirement_map"])
+        data["planned_figures"] = [
+            {"id": "F03", "route": "ai", "scene": "vmware", "requirement_ids": ["R1"]}
+        ]
+        save_json(paths["requirement_map"], data)
+        log = self.make_artifact("local/env.log", "hostname\nJAVAdxm-x")
+        self.complete_step(workflow, state, manifest, paths, "execute", {
+            "task.result": self.make_artifact("task.json", '{"status":"passed"}'),
+            "task.run_artifacts": log.parent,
+        })
+        transition_step(workflow, state, manifest, paths, "image", "running", "制图", {})
+        save_run(state, manifest, paths)
+        batch = self.root / "imgs"
+        batch.mkdir()
+        img = batch / "F03.png"
+        Image.new("RGB", (160, 90)).save(img)
+        review_path = batch / "vmware_review.json"
+        output = {"image.assets": batch}
+        base = {"file": img.name, "sha256": hash_path(img), "scene_passed": True, "content_passed": True}
+        good = {"prompt_username": "student", "prompt_hostname": "JAVAdxm-x",
+                "prompt": "student@JAVAdxm-x:~$"}
+
+        def attempt(fig, pattern):
+            save_json(review_path, {"figures": {"F03": {**base, **fig}}})
+            with self.assertRaisesRegex(AutoFlowError, pattern):
+                transition_step(workflow, state, manifest, paths, "image", "completed", "x", output)
+
+        attempt({}, "requires a full")                                            # 缺完整提示符
+        attempt({**good, "prompt_username": "netow"}, "placeholder")              # netow 占位账号
+        attempt({**good, "prompt_hostname": ""}, "hostname")                      # 缺真实主机名
+        attempt({**good, "hostname_output": "lhd-retest"}, "in-image")           # 主机名与输出不一致
+        attempt({**good, "lines_displayed": ["Linux 6.6 WSL2"]}, "compatibility-layer marker")  # 兼容层标识
+        # 声明 Windows 平台时，Windows 字样本身合法，不应被误判为冒充。
+        data = load_json(paths["requirement_map"])
+        for figure in data["planned_figures"]:
+            if figure["id"] == "F03":
+                figure["declared_platform"] = "windows"
+        save_json(paths["requirement_map"], data)
+        save_json(review_path, {"figures": {"F03": {**base, **good,
+                                                   "lines_displayed": ["Windows 11 专业版"]}}})
+        transition_step(workflow, state, manifest, paths, "image", "completed", "ok", output)
+        self.assertEqual(state["gates"]["visual"]["status"], "pending")
 
     def test_github_candidates_activate_source_stop(self):
         _, workflow, state, manifest, paths = self.init("project-delivery")

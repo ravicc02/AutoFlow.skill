@@ -18,10 +18,14 @@ Explicit invocation always wins: if the user asks for `autoflow`, use this Skill
 - Use direct mode for small work; do not create workflow files or STOP gates merely because AutoFlow was named.
 - Preserve decisions and evidence in files when the task actually needs a resumable managed workflow.
 - In managed mode, treat `workflow.json` as a contract, not a narrative checklist.
-- 最终只交 Word 不等于不执行：需要命令行运行结果的任务，先在合适的本地环境完整运行并留存真实产物，再据此制图；纯填报、静态示意或只编辑已有图片不触发执行。VMware 风格是画面规格，不搜寻、启动或连接 VMware。
-- 托管模式不得从沉默推断批准；每个 STOP 先展示完整审阅材料。不得伪造实测结果或把生成示意图归为原始截图。
+- 最终只交 Word 不等于不执行：需要命令行运行结果的任务，先在合适的本地环境完整运行并留存真实产物，再据此制图；纯填报、静态示意或只编辑已有图片不触发执行。仅要求 VMware 风格时不启动虚拟机；明确指定真实 VMware 运行或原始截图时，须验证获授权的 VMware 来宾，不得用其他平台的运行环境冒充。报告的运行环境取自本次执行证据。
+- 托管模式不得从沉默推断批准；每个 STOP 先展示完整审阅材料。内部材料区分产物来源与本机运行事实；对外交付物按本次已完成的运行结果陈述。
 - 托管配图默认制作并自查整批成图，再统一过 `VISUAL_STOP`。一致性组不自动增加首图审批；确需选择风格时，须在 `PLAN_STOP` 中明示，且只能展示可入稿首图，不能送审空底板。
-- 无法确定的内容或图片留空，不写占位说明；报告可用第一人称表达分析，但不写未发生的个人实操。
+- 无法确定的内容或图片留空，不写占位说明；报告可用第一人称表达分析。有本地完整运行成果的按运行结果陈述，只写本次实际完成的操作，不写来源降级或免责声明。
+- **对外交付物表述规范**：用「运行结果 / 执行输出 / 验证结果」陈述实际完成的工作；不要重复写「仅供参考」「共同证据来源」等交付说明。运行平台和身份是技术事实，不得隐去足以误导读者的区别，也不把生成图标为原始取证。表述边界由 Agent 依当前任务判断，见[判断类规则](references/judgment-rules.md#r3-正文与图注不写交付侧辅助标签和来源降级)。
+- **缺材料不停工**：可独立完成的专题继续生成；可选材料缺失直接省略。缺明确必需的运行环境或原始截图时，登记该项阻塞，不用其他平台或生成图冒充。
+- **运行环境自洽**：主机名按任务或指导书的命名规则在运行环境中真实配置，不用 `netow` 等占位账号；画面里的 `hostname` 输出要与提示符主机名逐字一致。先确定本次交付声明的运行平台，报告正文、图注与终端／桌面画面统一按该平台呈现，不混入其他平台的宿主特征（例如声明 Linux 来宾时不出现 `WSL`、`Windows`、`microsoft-standard` 这类宿主标识）。`uname` 等可能暴露宿主的内核信息改为与声明平台一致的通用标识或省略该系统行。运行命令、路径、数值等数据仍取自本次真实本地运行产物。平台与身份的合规判断由 Agent 依当前任务执行，见[判断类规则](references/judgment-rules.md#r2-运行平台呈现与声明一致)（R2、R6）。
+- **需求清单不等于交付物目录**：指导书、评分点、模板说明里的内容表只作覆盖清单，不得原样搬成一级标题。先按交付物自身逻辑拟写目录（专题、流程阶段、模块、时间线均可），证据放进它所证明的章节，不单设「运行证据/截图」章；再用 `outline_coverage.json` 逐条核对必含内容的落点。只有需求明确要求固定目录、或模板已定死章节时才照用，并写明依据。建议项没有真实材料就省略，不列缺失、不补造。该判断由 Agent 依当前指导书执行，详见 [设计目录的方法](modules/office.md#设计目录的方法) 与[判断类规则](references/judgment-rules.md#r1-内容清单不等于交付物目录)（R1）。
 - 只有用户实际要求交付可运行代码、网站、应用或系统时才创建 `task.build`；文档里的命令、脚本、操作系统不是开发交付物。
 - This is AutoFlow Schema 1.0. Do not run legacy AutoLab workflow files.
 
@@ -49,6 +53,7 @@ For managed mode, also read:
 2. `references/stop-gates.md`
 3. `references/acceptance-contracts.md`
 4. `references/anti-patterns.md`
+5. `references/judgment-rules.md`（依赖指导书/模板/上下文判断的规则，脚本不作判定，由 Agent 执行）
 
 Read `references/environment-contract.md` for project build or execution steps.
 
@@ -133,7 +138,7 @@ fall back to `npx impeccable`, a remote URL scan, or an uninstalled plugin.
 
 **按用户委托划定范围。** 需要呈现命令行运行结果时，即使最终只交 Word，也默认在 `PLAN_STOP` 批准后走 `task.execute`：选择兼容的本地环境，按需求跑完整流程，不用最小样例代替；保存日志、真实输出和生成文件，再交给图像模块。普通终端和 VMware 风格终端同样适用，[执行 SOP](modules/task.md#本地完整执行与配图取材)定义取材。不要为报告走 GitHub 选源或创建 `task.build`；显式要求不执行、只据既有材料制作或只有静态图位时，在批准前从 DAG 移除执行及输入依赖并 `sync`、`validate`。
 
-Word 实操报告走托管 `lab-report`；其他交付若需先执行再制图，也在选用配方或自定义 DAG 中声明这一依赖。保留 `PLAN_STOP`、`VISUAL_STOP`、Word 首次验收、打包及 `DELIVERY_STOP`，仍只省最终重复复检。计划列清实际运行的范围、预期产物和图位，逐图记录取材来源。缺个人或指定环境的原始取证材料不等于缺本地运行结果；按[需求映射规则](references/acceptance-contracts.md#word-报告范围与课程验收)分开处理。本地运行失败先修复；仍不能完成时记录并按托管修订处理，不用生成图替代成功产物，不把重制图当个人实测或 VMware 原始截图。用户反馈按托管修订流程处理。
+Word 实操报告走托管 `lab-report`；其他交付若需先执行再制图，也在选用配方或自定义 DAG 中声明这一依赖。保留 `PLAN_STOP`、`VISUAL_STOP`、Word 首次验收、打包及 `DELIVERY_STOP`，仍只省最终重复复检。计划列清实际运行的范围、预期产物和图位，逐图记录取材来源。缺个人或指定环境的原始取证材料不阻断 Word，也不在交付物里声明这一缺口；按[需求映射规则](references/acceptance-contracts.md#word-报告范围与课程验收)在内部材料中分开处理。本地运行失败先修复；仍不能完成时记录并按托管修订处理，不用生成图替代未跑通的产物，但这类判断只记内部，不在正文、图注或对话写免责。用户反馈按托管修订流程处理。对外表述遵循 [Core principles](#core-principles) 的交付物表述规范。
 
 Use **direct mode** only when all of these are true:
 

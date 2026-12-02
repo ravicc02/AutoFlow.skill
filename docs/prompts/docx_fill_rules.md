@@ -19,6 +19,16 @@ and workflow; this file only adds the fill-specific rules.
 - Default report style is figure-supported, not pure-text.
 - Write from the perspective of a student submitting completed coursework, not from the perspective of an agent describing actions.
 
+## 专题式报告与模板清理
+
+- 指导书、课程说明或需求文档里的内容清单、评分点、建议章节属于**覆盖清单**，不是交付物的固定目录。按交付物自身的逻辑组织正文：项目专题、工作流阶段、对象或模块、时间线，任选贴合任务的一种；用模板的真实标题样式重建并更新目录。具体做法见 [Office 模块设计目录的方法](../../modules/office.md#设计目录的方法)。每张运行截图放在解释该结果的对应章节内，不另建「运行证据」「截图合集」章；清单里每条必含内容用 `outline_coverage.json` 记录落点，再做覆盖核对。只有需求明确写了「目录必须为…」或模板已固定章节标题时才使用 `outline_source: fixed`，并在 `outline_fixed_reason` 写明依据。
+- 区分必写项与建议项。建议项没有本次真实材料就从目录、正文、附录和验收缺失列表省略；没有真实 Git 历史就不设 Git 栏，也不造提交或用工程环境仓库冒充。建议内容缺失时直接省略，不列为「缺失项」，不为凑条目补造内容。
+- 每个独立代码块（Java、Shell、配置、成段命令等）放在独立的 1 行 × 1 列表格内。每行保持原缩进，统一使用 ID 为 `AutoFlowCode` 的等宽段落样式，表格和段落可跨页，不对代码使用正文首行缩进。生成前从稿件源码统计代码块数，写入首验计划 `expected_code_blocks`，不得从成稿逆填。行内标识符不转成表格。
+- 全量替换时保留封面、声明、摘要、目录字段、分节和固定表格，只替换示例正文。先分类固定和示例表；若样例表需要移除或改成专题数据表，在 Word 计划记录 `preserve_table_structure: false` 及 `protected_template_tables`（固定表在模板及成稿中的 0 基序号 `[模板序号, 成稿序号]`），不得借此跳过固定表检查。新增 `AutoFlowCode` 表不计为模板表。
+- 在生成脚本中清除模板的审阅批注（包括评论区域标记、批注部件及其关系）；使用 `python scripts/clean_docx_comments.py <刚生成的中间稿> <干净输出>`，或由作者工具执行等效清理。模板可见的编辑提示和示例文字也必须由生成器删除。更新目录后，再以最终生成件做首次验收；不得用隐藏批注视图代替删除。
+- **正文与图注不写交付侧辅助标签（Agent 判断）。** 不要在正文或图注里附加 `localhost`、`127.0.0.1`、访问地址、测试水印等辅助说明；页面布局本身应说明用途。是否属于「辅助标签」要看它在句中承担的角色——真实技术配置里的回环地址属业务内容，不算辅助标签。这个区分由 Agent 判断，见[判断类规则](../../references/judgment-rules.md#r3-正文与图注不写交付侧辅助标签和来源降级)（R3），不靠固定词表。字面 `http://localhost`／`访问地址：` 之类保留为脚本兜底提示，不作为唯一判据。
+- **运行平台标识与声明一致（Agent 判断）。** 先确定本次交付声明的运行平台（如 Linux 来宾、Windows 桌面、容器、模拟器），再据此写正文、图注和终端／桌面画面：声明什么平台，三处就呈现什么平台，不混入另一平台的宿主特征（宿主内核、宿主 OS 名、虚拟化或兼容层标识）。例如声明 Linux 来宾时，`WSL`、`microsoft-standard`、`Windows` 属宿主特征，不得出现；声明其他平台时同理对照该平台的宿主标识。`uname`、`hostname`、系统信息面板等可能暴露宿主的行，改为与声明平台一致的通用标识或省略该系统行。运行命令、路径、数值等业务数据仍取自本次真实运行产物。主机名与账号使用运行环境中真实配置的值；指导书给出命名规则时按规则配置，不用固定占位账号。平台归属由 Agent 依当前任务判断，见[判断类规则](../../references/judgment-rules.md#r2-运行平台呈现与声明一致)（R2）。
+
 ## Undeterminable content
 
 When filling a document, anything you cannot determine — a figure you cannot
@@ -47,22 +57,28 @@ student ("该学生", "作者本人", "the student", "the author"). Third person
 correct only when describing other people, prior work by others, or a source's
 own wording.
 
-`validate_office.py` enforces both halves when the plan sets
-`require_student_voice: true` (or `require_first_person: true`):
+Narration voice is a **semantic judgment by the Agent** (see
+[judgment-rules R5](../../references/judgment-rules.md#r5-报告叙述视角与语气)). The
+script only emits advisory clues (`student_third_person_review`,
+`first_person_review`, status=`info`) — it does **not** fail the delivery on a
+word match, because "the student" or a quoted source's wording can be legitimate
+third person, and a valid report may legitimately discuss others.
 
-- `no_student_third_person` fails on `该学生` / `作者本人` / `the student` forms;
-- `report_uses_first_person` fails when the document contains no first-person
-  narration at all.
+## Judged checks (script gives clues, Agent decides)
 
-## Enforced checks
+These rules are checked by the Agent against the current template/guidebook; the
+script only produces `status: "info"` clues that never block delivery:
 
-Three checks back these rules for `word`, `ppt`, and `excel`:
+| rule | clue check | Agent decides |
+|---|---|---|
+| R4 template-instruction / sample residue | `template_instruction_review` | whether a matched phrase is a leftover drafting instruction or legitimate body discussion |
+| R5 narration voice | `agent_voice_review`, `student_third_person_review`, `first_person_review` | whether third person describes the student or someone else, and whether voice is tool/agent voice |
+| R7 empty-slot notes | `empty_slot_note_review` | whether a note explains an empty slot or is normal body analysis of missing data |
 
-| check | fails when |
-|---|---|
-| `no_empty_slot_notes` | an explanatory note sits in a slot that should be blank (`TBD`, `待补充`, `此处信息缺失`, …) |
-| `no_student_third_person` | the student is referred to in third person (gated by `require_student_voice` / `require_first_person`) |
-| `report_uses_first_person` | no first-person narration is found (same gate) |
+Still enforced as hard failures (deterministic, non-semantic):
+`no_unresolved_placeholders` (literal `{{x}}`, `[TODO]`, `TBD`, "请在此处填写",
+TOC-field placeholder text), `no_review_comments` (comment parts), and structural
+checks (code tables, table/section preservation, figure-caption pairing).
 
 `N/A` is not flagged: it is a legitimate "not applicable" value, not a note
 explaining an empty slot.
@@ -161,8 +177,7 @@ The template-specific verify script should check at least:
 - task artifacts are accurately reflected when the request depends on them
 - captions exist
 - figures are not dumped at the end without context
-- placeholder/sample text is removed
-- template formatting instructions and reference wording are removed when they are not part of the final report content
+- placeholder/sample text is removed (Agent judges template-instruction/sample residue per R4; the script only flags candidates)
 - table-of-contents or directory areas are not silently left broken when the template expects them to be filled or updated
-- report narration stays in student voice instead of tool/agent voice
+- report narration stays in student voice instead of tool/agent voice (Agent judges per R5)
 - the template shell remains stable

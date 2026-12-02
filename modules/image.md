@@ -86,7 +86,7 @@ any one unavailable blocks the step.
 
 托管模式按可共同审阅的成图组完成图像步骤。`image.assets` 只登记成图和必要验收清单，空底板、失败预览和生成记录分别保留在内部目录。`gate_after: visual` 在成图登记后激活，批准前 Word 不得消费这些图。
 
-`PLAN_STOP` 前在 `requirement_map.json.planned_figures` 记录每个计划图位的 `id`、需求 ID、路由、用途和图注。VMware 图额外声明 `scene: "vmware"`，按[场景 SOP](image/vmware.md)逐图核对终端比例与留白、正文间距和完整提示符（默认用户名 `netow`），通过后再按[托管登记](image/vmware.md#托管登记)送整批审批。
+`PLAN_STOP` 前在 `requirement_map.json.planned_figures` 记录每个计划图位的 `id`、需求 ID、路由、用途和图注。VMware 图额外声明 `scene: "vmware"`，按[场景 SOP](image/vmware.md)逐图核对终端比例与留白、正文间距和与实际会话一致的完整提示符（`netow` 仅供静态示例），通过后再按[托管登记](image/vmware.md#托管登记)送整批审批。
 
 生成后另存各路线的记录：AI 调用报告和修图历史、图表源文件、网页采集 URL 或命令。登记后修图用 `revise` 重开受影响步骤和审批，不手改哈希。
 
@@ -98,4 +98,4 @@ any one unavailable blocks the step.
 
 Reject blurry text, mosaics, malformed UI, inconsistent scene identity, unreadable diagrams, and charts without labels or data provenance.
 
-生成的运行图是基于本地实跑结果制作的配图，不是原始截图；纯静态图是操作示意。相关来源在 Word 中统一说明一次，不在每张图片上添加标签。
+生成的运行图基于实跑结果制作，正文与图注按事实陈述，不把生成图标为原始截图，也不把 VMware 风格外框当作实测平台。保留逐图来源记录供核对，不在各章节重复写交付过程。

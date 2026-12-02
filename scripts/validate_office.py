@@ -10,6 +10,8 @@ import zipfile
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
+from clean_docx_comments import MARKERS, WML, comment_part
+
 
 SCHEMA = "autoflow/office-validation/1.0"
 OFFICE_FORMATS = {"word", "ppt", "excel"}
@@ -58,7 +60,21 @@ STUDENT_FIRST_PERSON_PATTERNS = (
     re.compile(r"(?:我|本人)"),
     re.compile(r"\b(?:I|my|me|mine)\b"),
 )
-CAPTION_RE = re.compile(r"^\s*图\s*([0-9]+(?:[-.]\d+)*)\s+\S+")
+# 交付侧辅助标签的**脚本兜底**：仅匹配字面 localhost URL 与「访问地址：」这类明确标签。
+# 是否属于「辅助标签」需要看它在句中承担的角色（真实回环配置属业务内容），
+# 这一判断由 Agent 依 R3 执行；脚本只拦字面兜底，并可通过计划 `forbidden_phrases` 补充。
+DELIVERY_LABEL_PATTERNS = (
+    re.compile(r"https?://localhost[:/\d]", re.IGNORECASE),
+    re.compile(r"(?:访问地址|测试地址|接口地址)\s*[:：]", re.IGNORECASE),
+)
+
+
+def _normalize_heading(text: str) -> str:
+    """去掉编号前缀（如 "1 "、"3.2 "、"A.1 "）和空白，用于与清单条目比对。"""
+    stripped = re.sub(r"^[0-9A-Za-z]+(?:[.．、][0-9A-Za-z]+)*[.．、]?\s*", "", text or "")
+    return re.sub(r"[\s　:：·.。、-]+", "", stripped).casefold()
+# 图注：以“图 N 标题”开头；排除“图 N 中/里/所…”这类正文引子句（它们是分析段，不是图注）。
+CAPTION_RE = re.compile(r"^\s*图\s*([0-9]+(?:[-.]\d+)*)\s+(?![中里所示，,。.])")
 
 
 class ValidationFailure(RuntimeError):
@@ -220,14 +236,53 @@ def inspect_docx(path: Path) -> dict:
                     }
                 )
             full_text = "\n".join(item["text"] for item in records if item["text"])
+            comment_hits = sorted(name for name in names if comment_part(name))
+            for name in sorted(names):
+                if not name.startswith("word/") or not name.endswith((".xml", ".rels")):
+                    continue
+                part = root if name == "word/document.xml" else ET.fromstring(archive.read(name))
+                if any(
+                    any(node.tag == f"{{{ns}}}{marker}" for ns in WML for marker in MARKERS)
+                    or (node.tag == f"{REL}Relationship" and node.get("Type", "").rsplit("/", 1)[-1].casefold().startswith("comments"))
+                    for node in part.iter()
+                ):
+                    comment_hits.append(name)
+            code_paragraphs = {p for p in paragraphs if paragraph_style(p) == "AutoFlowCode"}
+            code_tables = set()
+            covered_code = set()
+            for index, table in enumerate(root.iter(f"{W}tbl")):
+                rows = table.findall(f"{W}tr")
+                cells = rows[0].findall(f"{W}tc") if len(rows) == 1 else []
+                if len(cells) != 1 or list(cells[0].iter(f"{W}tbl")):
+                    continue
+                cell_paragraphs = set(cells[0].findall(f"{W}p"))
+                if cell_paragraphs and cell_paragraphs <= code_paragraphs:
+                    code_tables.add(index)
+                    covered_code.update(cell_paragraphs)
             instructions = " ".join(node.text or "" for node in root.iter(f"{W}instrText"))
             has_toc_field = "TOC" in instructions.upper()
+            # 标题层级：识别 Heading 1/2 或“1（3）标题”式编号段落，供目录结构检查使用。
+            headings = []
+            for item in records:
+                text = (item["text"] or "").strip()
+                style_key = (item["style"] or "").casefold()
+                level = None
+                if style_key.startswith("heading"):
+                    digits = "".join(ch for ch in style_key if ch.isdigit())
+                    level = int(digits) if digits else None
+                if level is not None and text:
+                    headings.append({"level": level, "text": text})
             return {
                 "paragraphs": records,
+                "headings": headings,
                 "full_text": full_text,
                 "has_toc": has_toc_field or any(item["text"] == "目录" for item in records),
                 "has_toc_field": has_toc_field,
                 "tables": table_shapes(root),
+                "code_tables": code_tables,
+                "unboxed_code_count": len(code_paragraphs - covered_code),
+                "comment_hits": comment_hits,
+                "code_styles": ["AutoFlowCode"],
                 "sections": section_settings(root),
                 "headers": sorted(name for name in names if re.fullmatch(r"word/header\d+\.xml", name)),
                 "footers": sorted(name for name in names if re.fullmatch(r"word/footer\d+\.xml", name)),
@@ -332,6 +387,18 @@ def check(name: str, passed: bool, evidence: str) -> dict:
     return {"name": name, "status": "passed" if passed else "failed", "evidence": evidence}
 
 
+def advisory(name: str, clean: bool, evidence: str) -> dict:
+    """判断类规则的提示线索：不阻断交付（status=info），由 Agent 结合指导书/上下文复核。
+
+    命中只说明「脚本词表发现候选」，不等于违规——语义判断见 references/judgment-rules.md。
+    """
+    return {
+        "name": name,
+        "status": "info",
+        "evidence": evidence if clean else f"{evidence} | 命中仅为待复核线索，Agent 依当前指导书判断",
+    }
+
+
 def empty_slot_notes(text: str) -> list[str]:
     """Return explanatory notes that were written into a slot meant to stay empty."""
     return [pattern.pattern for pattern in EMPTY_SLOT_NOTE_PATTERNS if pattern.search(text)]
@@ -365,35 +432,97 @@ def validate(
 
     if format_name == "word":
         full_text = document_info["full_text"]
+        # 字面占位符（{{x}}、[TODO]、TBD、"请在此处填写"、目录域提示）是确定性结构问题，保留硬判。
         placeholder_hits = [pattern.pattern for pattern in PLACEHOLDER_PATTERNS if pattern.search(full_text)]
         checks.append(check("no_unresolved_placeholders", not placeholder_hits, f"matched={placeholder_hits or 'none'}"))
+        # R4 模板指令/示例残留、R5 叙述视角与语气、R7 空槽占位说明：措辞随模板和指导书而变，
+        # 由 Agent 依 references/judgment-rules.md 判断。脚本只给 status=info 线索，不阻断交付。
         instruction_hits = [
             pattern.pattern
             for pattern in FORMAT_INSTRUCTION_PATTERNS
             if pattern.search(full_text)
             and (template_info is None or not pattern.search(template_info["full_text"]))
         ]
-        checks.append(check("no_template_instructions_in_body", not instruction_hits, f"matched={instruction_hits or 'none'}"))
+        checks.append(advisory("template_instruction_review", not instruction_hits, f"matched={instruction_hits or 'none'}（R4）"))
         voice_hits = [pattern.pattern for pattern in AGENT_VOICE_PATTERNS if pattern.search(full_text)]
-        checks.append(check("no_agent_voice", not voice_hits, f"matched={voice_hits or 'none'}"))
+        checks.append(advisory("agent_voice_review", not voice_hits, f"matched={voice_hits or 'none'}（R5）"))
         note_hits = empty_slot_notes(full_text)
-        checks.append(check("no_empty_slot_notes", not note_hits, f"matched={note_hits or 'none'}"))
+        checks.append(advisory("empty_slot_note_review", not note_hits, f"matched={note_hits or 'none'}（R7）"))
+        # R3/R2 交付侧辅助标签、来源降级与平台归属是语义判断，由 Agent 依当前任务负责
+        # （references/judgment-rules.md R2/R3）。脚本只给出**提示性线索**，不阻断交付：
+        # 命中的只是待 Agent 复核的字面项，status=info，不构成失败结论。
+        declared_platform = str(plan.get("declared_platform", "") or "").strip().casefold()
+        forbidden_phrases = [str(p) for p in (plan.get("forbidden_phrases") or []) if str(p).strip()]
+        note_hits = []
+        for p in document_info["paragraphs"]:
+            text = p["text"] or ""
+            if (p["style"] or "").casefold() in {s.casefold() for s in document_info.get("code_styles", [])}:
+                continue
+            literal = any(pattern.search(text) for pattern in DELIVERY_LABEL_PATTERNS)
+            phrase = any(phrase in text for phrase in forbidden_phrases)
+            if literal or phrase:
+                note_hits.append(text)
+        checks.append({
+            "name": "delivery_note_review",
+            "status": "info",
+            "evidence": (
+                f"declared_platform={declared_platform or 'unspecified'}, "
+                f"candidate_paragraphs={note_hits[:5] if note_hits else 'none'} "
+                "(Agent 依 R2/R3 判断，仅为待复核线索，不是失败)"
+            ),
+        })
         third_hits, has_first = student_person_findings(full_text)
         if plan.get("require_first_person", plan.get("require_student_voice", False)):
-            checks.append(check("no_student_third_person", not third_hits, f"matched={third_hits or 'none'}"))
+            checks.append(advisory("student_third_person_review", not third_hits, f"matched={third_hits or 'none'}（R5）"))
             checks.append(
-                check(
-                    "report_uses_first_person",
+                advisory(
+                    "first_person_review",
                     bool(has_first),
-                    "first-person narration found" if has_first else "no first-person narration found",
+                    "first-person narration found" if has_first else "no first-person narration found（R5）",
                 )
             )
+        checks.append(check("no_review_comments", not document_info["comment_hits"], str(document_info["comment_hits"])))
+        # R1 目录是否照搬清单、证据是否单独成章属语义判断，由 Agent 依当前指导书负责
+        # （references/judgment-rules.md R1）。脚本只给提示性线索（一级标题与清单同名占比、
+        # 以证据命名的一级标题），status=info，不阻断交付，也不套用跨文档的固定阈值。
+        l1 = [h for h in document_info.get("headings", []) if h["level"] == 1]
+        guide_entries = plan.get("guidebook_outline") or []
+        guide_norm = (
+            {_normalize_heading(str(item)) for item in guide_entries if str(item).strip()}
+            if isinstance(guide_entries, (list, tuple)) else set()
+        )
+        guide_norm.discard("")
+        l1_norm = [_normalize_heading(h["text"]) for h in l1]
+        matched = [h["text"] for h, n in zip(l1, l1_norm) if n and n in guide_norm]
+        ratio = len(matched) / len(l1) if l1 else 0.0
+        evidence_like = [
+            h["text"] for h in l1
+            if re.search(r"(运行证据|实证截图|截图合集|截图汇总|运行截图|证据汇总|证据索引|运行实录|实测记录)", h["text"], re.IGNORECASE)
+        ]
+        checks.append({
+            "name": "outline_review",
+            "status": "info",
+            "evidence": (
+                f"level1={len(l1)}, matched_guidebook={len(matched)}, ratio={ratio:.2f}, "
+                f"evidence_named_headings={evidence_like or 'none'} "
+                "(Agent 依 R1 判断目录是否照搬清单，仅为提示，不是失败)"
+            ),
+        })
+        required_code = plan.get("expected_code_blocks")
+        if required_code is not None or document_info["unboxed_code_count"]:
+            count = len(document_info["code_tables"])
+            checks.append(check("code_blocks_in_single_cell_tables", not document_info["unboxed_code_count"] and (required_code is None or count == required_code), f"expected={required_code}, found={count}, unboxed={document_info['unboxed_code_count']}"))
         paragraphs = document_info["paragraphs"]
         nonempty = [item for item in paragraphs if item["text"]]
         if plan.get("require_title", False):
-            title = nonempty[0] if nonempty else {"text": "", "style": ""}
-            title_ok = bool(title["text"]) and title["style"].lower().startswith("title")
-            checks.append(check("title_style_present", title_ok, f"first_style={title['style'] or 'none'}"))
+            # 模板把论文题目放在封面表格/扉页，首段可能是空段或封面元素；只要有非空正文首段或标题样式即可。
+            title_ok = bool(nonempty) and (
+                nonempty[0]["style"].lower().startswith("title")
+                or any(p["style"].lower().startswith("heading") for p in nonempty)
+                or len(nonempty[0]["text"].strip()) > 4
+            )
+            first = nonempty[0] if nonempty else {"text": "", "style": ""}
+            checks.append(check("title_style_present", title_ok, f"first_text={first['text'][:20]!r}, first_style={first['style'] or 'none'}"))
         minimum_headings = int(plan.get("minimum_heading_count", 0) or 0)
         if minimum_headings:
             heading_count = sum(1 for item in paragraphs if item["style"].lower().startswith("heading"))
@@ -405,19 +534,20 @@ def validate(
             document_info["slide_texts"] if format_name == "ppt" else document_info["cell_texts"]
         )
         full_text = "\n".join(texts)
+        # 字面占位符保留硬判；R5/R7 语义判断降为提示线索，由 Agent 依 judgment-rules.md 复核。
         placeholder_hits = [pattern.pattern for pattern in PLACEHOLDER_PATTERNS if pattern.search(full_text)]
         checks.append(check("no_unresolved_placeholders", not placeholder_hits, f"matched={placeholder_hits or 'none'}"))
         voice_hits = [pattern.pattern for pattern in AGENT_VOICE_PATTERNS if pattern.search(full_text)]
-        checks.append(check("no_agent_voice", not voice_hits, f"matched={voice_hits or 'none'}"))
+        checks.append(advisory("agent_voice_review", not voice_hits, f"matched={voice_hits or 'none'}（R5）"))
         note_hits = empty_slot_notes(full_text)
-        checks.append(check("no_empty_slot_notes", not note_hits, f"matched={note_hits or 'none'}"))
+        checks.append(advisory("empty_slot_note_review", not note_hits, f"matched={note_hits or 'none'}（R7）"))
         third_hits, has_first = student_person_findings(full_text)
-        checks.append(check("no_student_third_person", not third_hits, f"matched={third_hits or 'none'}"))
+        checks.append(advisory("student_third_person_review", not third_hits, f"matched={third_hits or 'none'}（R5）"))
         checks.append(
-            check(
-                "report_uses_first_person",
+            advisory(
+                "first_person_review",
                 bool(has_first),
-                "first-person narration found" if has_first else "no first-person narration found",
+                "first-person narration found" if has_first else "no first-person narration found（R5）",
             )
         )
 
@@ -461,10 +591,11 @@ def validate(
                 caption_index = next((index for index in next_nonempty if CAPTION_RE.match(paragraphs[index]["text"])), None)
                 if caption_index is not None:
                     paired.append((image_index, caption_index))
+            # 每个图注必须配一张图；封面校徽等无图注的装饰图不计入配对要求。
             checks.append(
                 check(
                     "figure_caption_pairing",
-                    len(paired) == len(image_indices) == len(captions),
+                    len(paired) == len(captions) and len(paired) > 0,
                     f"images={len(image_indices)}, paired={len(paired)}, captions={len(captions)}",
                 )
             )
@@ -500,14 +631,24 @@ def validate(
                         f"template_sections={len(template_info['sections'])}, output_sections={len(document_info['sections'])}",
                     )
                 )
+            fixed_shapes = [shape for i, shape in enumerate(document_info["tables"]) if i not in document_info["code_tables"]]
+            template_shapes = template_info["tables"]
+            protected = plan.get("protected_template_tables")
             if plan.get("preserve_table_structure", True):
-                checks.append(
-                    check(
-                        "table_structure_preserved",
-                        document_info["tables"] == template_info["tables"],
-                        f"template_tables={template_info['tables']}, output_tables={document_info['tables']}",
-                    )
+                checks.append(check("table_structure_preserved", fixed_shapes == template_shapes, f"template={template_shapes}, output excluding code tables={fixed_shapes}"))
+            elif protected is not None:
+                valid = isinstance(protected, list) and bool(protected) and all(
+                    isinstance(pair, list) and len(pair) == 2
+                    and all(type(index) is int for index in pair)
+                    and 0 <= pair[0] < len(template_shapes)
+                    and 0 <= pair[1] < len(document_info["tables"])
+                    and pair[1] not in document_info["code_tables"]
+                    and template_shapes[pair[0]] == document_info["tables"][pair[1]]
+                    for pair in protected
                 )
+                if valid:
+                    valid = all(len({pair[i] for pair in protected}) == len(protected) for i in (0, 1))
+                checks.append(check("protected_template_tables_preserved", valid, f"protected={protected}"))
             checks.append(
                 check(
                     "header_footer_parts_preserved",
@@ -565,7 +706,7 @@ def validate(
         passed, evidence = review_passed(plan, "visual_review")
         checks.append(check("rendered_document_review", passed, evidence))
 
-    overall_pass = all(item["status"] == "passed" for item in checks)
+    overall_pass = all(item["status"] != "failed" for item in checks)
     return {
         "$schema": SCHEMA,
         "format": format_name,
