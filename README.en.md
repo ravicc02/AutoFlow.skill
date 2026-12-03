@@ -7,7 +7,7 @@
 A general-purpose task engine for Agents.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![CI](https://github.com/qiuy-collab/AutoFlow.skill/actions/workflows/ci.yml/badge.svg)](https://github.com/qiuy-collab/AutoFlow.skill/actions)
+[![CI](https://github.com/ravicc02/AutoFlow.skill/actions/workflows/ci.yml/badge.svg)](https://github.com/ravicc02/AutoFlow.skill/actions)
 
 **English · [简体中文](README.md)**
 
@@ -18,12 +18,12 @@ A general-purpose task engine for Agents.
 Copy this line and send it to your Agent:
 
 ```text
-Clone https://github.com/qiuy-collab/AutoFlow.skill and install the complete autoflow Skill directory into every local Agent's skills library (e.g. ~/.claude/skills/, ~/.codex/skills/).
+Clone https://github.com/ravicc02/AutoFlow.skill and install the complete autoflow Skill directory into every local Agent's skills library (e.g. ~/.claude/skills/, ~/.codex/skills/).
 
 After installation, read references/init.md to set up the environment, then run env-check to confirm availability.
 ```
 
-After installation, task scope determines the execution mode: single-module, no-dependency deliveries go direct; deliveries involving source selection, dependencies, documents, packaging, or recoverable state go managed.
+Start at [AutoFlow routing](SKILL.md). Operations produce actual run records; development delivers a runnable project. A small independent task can run directly, while dependencies, formal acceptance, or approvals call for a managed workflow.
 
 ## Showcase
 
@@ -54,13 +54,7 @@ python scripts/capture_frontend_screenshots.py --config <capture-plan.json> --ou
 
 ### AI image generation
 
-Application, terminal, and IDE illustrations default to `image.ai`. Use the requirements and existing assets; do not run commands or look for a virtual machine to make report figures. Follow the [VMware image SOP](modules/image/vmware.md) for VMware, Linux terminal, or guest OS visuals, and reuse any originals specified by the user.
-
-Word lab reports follow the managed workflow. Keep the initial Word acceptance, visual review, packaging, and delivery approval. At delivery, reuse the matching Word acceptance evidence rather than repeating structural checks or PDF rendering.
-
-#### Desktop image consistency
-
-The first VMware image defaults to text-to-image for the entire desktop. Add the actual local output before treating it as a finished visual. Keep the desktop consistent across the group and submit the completed batch for `VISUAL_STOP`. Review an individual finished first image only when the approved plan calls for a style choice. See [consistency and recovery](modules/image.md#一致性与恢复).
+Application, terminal, and IDE illustrations use [`image.ai`](modules/image.md#生图规范) by default. Use actual run records for depicted results and reuse matching originals when requested. [Windows and Linux terminal images](modules/image.md#终端配图) reuse fixed references; VMware is only the default visual style for Linux. Image requests include a username and a timestamp with timezone.
 
 ```bash
 python scripts/generate_images.py --config <prompt-config.json>
@@ -113,10 +107,7 @@ python integrations/nature-figure/scripts/plot_templates.py <template> ...
 
 Reads a report template, fills it with real project evidence, validates via officecli, and renders page by page.
 
-```bash
-python scripts/office_engine.py --action fill --format word ...
-python scripts/validate_office.py <file>.docx
-```
+See the [Word module](modules/office/word.md) for authoring and validation.
 
 | Page 1 | Page 2 |
 |:---:|:---:|
@@ -134,20 +125,7 @@ Creates a graduation thesis from scratch with table of contents, body, figures, 
 
 ## Pipeline Overview
 
-```mermaid
-flowchart LR
-    R[User request] --> Q{Single module, low risk, no dependencies?}
-    Q -->|Yes| D[direct: init workspace and submit/]
-    D --> DA[Execute and verify minimal delivery]
-    Q -->|No| M[managed: init DAG]
-    M --> P[PLAN STOP]
-    P --> T[task / GitHub source]
-    T --> S[SOURCE STOP]
-    S --> I[image / office / video]
-    I --> V[VISUAL STOP]
-    V --> K[package and acceptance]
-    K --> L[DELIVERY STOP]
-```
+See the [recipe and module table](SKILL.md#逐条路由). Managed runs require plan approval and delivery sign-off; source selection, visual review, and packaging apply only to the relevant steps.
 
 ## Five Modules
 
@@ -166,7 +144,7 @@ AutoFlow ships with the following four plugins by default; users can add more:
 | Plugin | Purpose |
 | --- | --- |
 | `officecli` | Structured Office editing, OpenXML validation, and HTML rendering. |
-| `minimax-docx` | Complex Word report/thesis creation and fill backend; selected per task by the Agent, always validated and rendered via `officecli`. |
+| `minimax-docx` | Word authoring backend preferred when available in `auto`; common validation and rendering use `officecli`. |
 | `impeccable` | Frontend design language and offline quality-check adapter. |
 | `nature-figure` | Publication-grade chart templates with data provenance and QA records. |
 
@@ -192,4 +170,4 @@ python -m unittest discover -s tests
 
 ## License
 
-[MIT](LICENSE) © [qiuy-collab](https://github.com/qiuy-collab)
+[MIT](LICENSE) © qiuy-collab

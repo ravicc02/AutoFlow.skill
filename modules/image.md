@@ -1,101 +1,61 @@
-# Image module
+# 图像模块
 
-Use this module for visual artifacts. Computation belongs to `task.compute`; this module renders or captures its results.
-
-## Direct mode
-
-A small request for one visual artifact family—such as one ER diagram with `.mmd`, `.svg`, and `.png` representations—runs directly. Use [environment initialization](../references/init.md) for environment setup, then initialize the direct workspace required by `SKILL.md`, including `.autoflow/intermediate`, `.autoflow/runtime`, and `submit/`. Resolve it with `autoflow.py direct-route --module image --action <action>`, read only the returned files, render, validate, and deliver it below `submit/`. Do not select a recipe or create workflow config, plans, manifests, or PLAN/VISUAL/DELIVERY STOP for this case.
-
-The quality rules below still apply in direct mode. Generate only the requested formats. If no format is specified, prefer one broadly viewable final such as PNG; retain editable DSL or additional SVG/PDF exports only when requested or materially needed. Validation can remain internal rather than becoming another delivery file. Show the finished visual and report its path and validation once; do not ask for a second approval unless the user explicitly requested an iterative review.
-
-For diagrams, pass `--direct` to `generate_diagram_assets.py`; it defaults to one PNG and omits source, SVG, and the managed generation report. Use `--format svg|source|all` or `--keep-report` only when the request needs them.
-
-## Actions
-
-- `capture`: real web page screenshots only. Prefer deterministic Playwright capture from the actual local page.
-- `ai`: application and terminal screenshots (the default route for these unless the user explicitly directs otherwise), general txt2img/img2img, explanatory assets, and scientific schematics. Route by asset type; these screenshots need no "unavailable real capture" precondition and no explicit generation request. User-supplied image material also belongs here: if the user provides a picture and only part of its content changes, that is an `image.ai` edit, not `capture` and not a redrawn diagram. The scientific-figure adapter uses AutoFlow's configured `.env` image upstream and model; it does not call OpenRouter.
-- `diagram`: architecture, ER, UML, process, data-flow, and any other structured diagram. Prefer deterministic DSL renderers, but accept arbitrary Mermaid/D2/PlantUML source through the custom DSL route; the built-in semantic kinds are convenience templates, not a closed whitelist.
-- `chart`: plots derived from real task data and calculations. Publication-grade
-  volcano, ROC, dot plot, marginal, and paired templates are provided by the
-  integrated Nature Figure backend.
-
-The action boundary is stable while internal families remain explicit. Read
-[image routing and size reference](../references/image-routing-taxonomy.md) and treat its union as the image module's
-full regression surface; an integrated family is never omitted from testing.
-
-In managed mode before PLAN_STOP, read the `image` capability report in
-`workflow.json.capabilities.image`. It contains action-level status and local
-file paths for `ai`, `capture`, `diagram`, and `chart`; a missing upstream,
-browser runtime, or DSL renderer is a `blocked` capability, not a reason to
-call an unverified external Skill.
-
-A single image step may declare several actions through its `actions` array
-(for example `["ai", "diagram"]`): route each planned figure by its asset type —
-terminal/application screenshots through `ai`, architecture diagrams through
-`diagram`, real local web pages through `capture` — and register them all under
-the step's declared outputs. The capability report lists every declared action;
-any one unavailable blocks the step.
-
-## 场景 SOP 路由
-
-| 从需求识别的场景 | 执行路线 |
+| 输入与目标 | 动作与操作文档 |
 | --- | --- |
-| 只要求插入已有原图或相符的本地素材 | 原样或等比缩放后交给 Office；不生成替代图，不冒充其他身份或来源。 |
-| VMware、Linux 终端或来宾系统截图 | `image.ai` → [虚拟机生图 SOP](image/vmware.md)，不根据「截图」字样查找虚拟机。 |
-| 普通应用/IDE/主机终端图 | `image.ai` → [提示词规则](../docs/prompts/image_prompt_rules.md)；运行结果图先消费 `task.execute` 的真实产物，纯静态示意使用需求和素材。 |
-| 已有或开发交付的网页，用户明确需要其真实页面 | `image.capture` → Playwright；不把报告里对界面的描述当成启动项目的授权。 |
-| 流程图、ER 图、统计图 | `image.diagram` 或 `image.chart`，分别走 DSL 或已有数据绘图。 |
+| 已有符合要求的原图，只需插入 | 直接交给[对应 Office 格式](office.md#格式路由)，不制图。 |
+| 需要记录真实网页状态 | `image.capture` → [网页采集](#网页采集)。 |
+| 需要终端、应用、IDE 配图，或修改现有图片、生成插图 | `image.ai` → [生图规范](#生图规范)；终端另看[终端配图](#终端配图)。 |
+| 要架构、ER、流程、UML 等结构图 | `image.diagram` → [DSL 结构图](#dsl-结构图)。 |
+| 有数据，要统计图或出版级图表 | `image.chart` → [数据图表](#数据图表)。 |
 
-终端运行图按 [本地完整执行 SOP](task.md#本地完整执行与配图取材)先取得结果；有明确指定的匹配原图则复用，不重复生图。托管图像步骤照常展示成果，等待 `VISUAL_STOP` 批准后再用于 Word。
+原始非网页截图的来源与采集由[实操与取证](task.md#实操与取证)负责，不用生图替代。图像验证要覆盖实际声明的各动作：`actions` 是同时需要的能力，不是备选项。直连只输出请求的格式（默认 PNG），不触发审批；托管登记及审阅见[验收契约](../references/acceptance-contracts.md#运行配图的逐图验收)。
 
-按路由读取必要的操作说明：
+## 生图规范
 
-- AI assets: read the [size matrix and edit defaults](../references/image-routing-taxonomy.md#ai-image-size-matrix) and
-  [prompt rules](../docs/prompts/image_prompt_rules.md), then use `generate_images.py` and
-  `validate_prompt.py`.
-  Run the redacted `autoflow.py env-check --json` preflight once per batch.
-  The default policy uses one upstream probe and at most two generation
-  attempts per image; increase limits only for a known flaky upstream.
-  运行结果图按图位读取 `task.result` 及 `task.run_artifacts`，使用真实命令、路径、数值、输出或产物，不把预期结果画成成功。不在图片步骤重跑命令；优先让模型生成画面，再用确定性等宽排版叠加脱敏后的真实终端文字，或逐字核对成图。
-- 同一桌面的一致性与中断恢复按[下文](#一致性与恢复)处理。只编辑一张用户原图不组批，不触发首图审批。
-- Web page capture (this route only): use `scripts/capture_frontend_screenshots.py` with a local
-  Playwright runtime for the declared capture plan. Verify the page is real and
-  locally reachable first; a missing or unreachable browser runtime is a
-  `blocked` capability for web pages. This constraint does not extend to
-  application or terminal visuals, which use `ai`.
-  Set each screenshot's `capture_scope` deliberately: `viewport` for a
-  self-contained viewport, `selector` plus `capture_selector` for one complete
-  board/section that extends below the fold, or `page` only when the page itself
-  is one board. "Do not use long screenshots" means one image must not combine
-  multiple independent boards; it does not limit the height of one complete
-  board. Never crop a required board merely to fit one viewport.
-- Frontend visual quality: when the step declares
-  `design_backend: integrated-impeccable`, read
-  [impeccable SKILL.md](../integrations/impeccable/SKILL.md) and follow its command reference and
-  local tools — usage knowledge lives in the package, AutoFlow does not
-  re-document it. Its offline entry point is
-  `integrations/impeccable/scripts/impeccable_adapter.mjs`; any visual
-  findings become evidence or remediation inputs, not an automatic approval.
-- Diagrams: [diagram rules](../docs/prompts/diagram_asset_rules.md), then use `generate_diagram_assets.py`.
-- Scientific schematics: use `generate_scientific_schematic.py` and validate with `validate_scientific_figure.py`.
-- Publication charts: read [nature-figure SKILL.md](../integrations/nature-figure/SKILL.md) and follow
-  it, running the package's own `scripts/plot_templates.py` — usage knowledge
-  lives in the package, AutoFlow does not re-document it. Do not invoke a
-  user-level nature-figure Skill or depend on the separate source checkout.
-- 先自查画面、文字与来源，再展示可入稿成图；`VISUAL_STOP` 始终由用户明确批准，自查不能代替审批。
+1. **取材**：做运行结果图用对应图位的脱敏日志、提示符和实际产物；静态插图用需求及参考素材。`reference_image` 有值就走 `edit`，只描述要改的区域和允许的变化；无参考的原创插图才走文生图。只改一张用户原图，不重抓、不重新画成其他图种。
+2. **跟随参数**：每次请求带 `username` 与 `current_time`，通过 `prompt` 传给上游，不使用未经支持的 API 自定义字段。`images[].username` 优先于同批的 `scene_anchor.username`；运行结果图填允许传给上游的会话用户名；静态终端图须给明确的示例身份。无需呈现身份的图可用 `anonymous`，不读取本机登录名。`current_time` 是带时区的 ISO 8601 出图时间，由脚本在批次开始取值、同批及重试共用；明确提供带时区值时按指定值。`images[].clock_time` 可指定有记录的画面时间，与出图时间分开；不得把生成时钟写回实操日志或用作运行证据。
+3. **提示词**：写清主体、构图、保留区域、逐图内容和禁止改动。界面文字只出现在该界面本来的位置，不加解释框、箭头、虚构域名或输出；避免糊字、马赛克、拥挤。只做清晰度修复时选 `fixup_type: "clarity"`，单点改内容选 `"content"`。用户名和时钟仅在画面确实有相应位置时渲染，不加额外标签。
+4. **调用**：由 [prompt_config 模板](../examples/prompt_config.TEMPLATE.json)填写本批 `image.ai` 条目，运行 [validate_prompt.py](../scripts/validate_prompt.py) 的 `--mode structure`；批次开始用 `autoflow.py env-check --json` 看脱敏配置，再用 [generate_images.py](../scripts/generate_images.py) 的 `--config`。等待接口返回并完成有限重试；主模型次数用完后才启用已配置的参考图回退模型。失败只补失败图，不换路线；修改素材、用户名或画面时间后用 `--force-existing`，或为这批图使用新目录。新成图的跟随参数记入 `image_generation_report.json`，跳过旧图不产生新时间记录。
+5. **成图检查**：核对实际尺寸、画面范围、文字和素材一致性。共用场景用同一个 `consistency_group` 和参考图，不逐张链式引用；非终端新场景可先制作一张可用锚图。
 
-托管模式按可共同审阅的成图组完成图像步骤。`image.assets` 只登记成图和必要验收清单，空底板、失败预览和生成记录分别保留在内部目录。`gate_after: visual` 在成图登记后激活，批准前 Word 不得消费这些图。
+### 终端配图
 
-`PLAN_STOP` 前在 `requirement_map.json.planned_figures` 记录每个计划图位的 `id`、需求 ID、路由、用途和图注。VMware 图额外声明 `scene: "vmware"`，按[场景 SOP](image/vmware.md)逐图核对终端比例与留白、正文间距和与实际会话一致的完整提示符（`netow` 仅供静态示例），通过后再按[托管登记](image/vmware.md#托管登记)送整批审批。
+| `terminal_os` | 内置参考底图 | 成图要求 |
+| --- | --- | --- |
+| `linux` | [Linux](../assets/terminal/linux-terminal-base.png) | 默认 VMware 风格，保留 VMware Workstation 标题栏、菜单栏、工具栏、Ubuntu 顶栏、Dock 和壁纸；只改终端正文。外框不证明运行平台。 |
+| `windows` | [Windows](../assets/terminal/windows-terminal-base.png) | 保留 Windows 桌面、PowerShell 和任务栏；右下角上行 `HH:mm`、下行 `YYYY/M/D`，两行右对齐。默认用 `current_time`，指定 `clock_time` 时用记录时间。 |
 
-生成后另存各路线的记录：AI 调用报告和修图历史、图表源文件、网页采集 URL 或命令。登记后修图用 `revise` 重开受影响步骤和审批，不手改哈希。
+两张底图均为 `1672 × 941` PNG、正文留空。配置 `terminal_os` 后脚本自动选底图；用户指定合适参考图时用其 `reference_image`，路径相对配置所在目录。**整张传入、整张输出，不裁剪**；找不到要求的底图就修路径，不切回文生图。内置 Linux 底图默认请求 `2560 × 1440`，脚本将对齐的正文合成回完整画布；只返回来宾桌面、终端特写或空底图的结果不可用。
 
-## 一致性与恢复
+> 以整张参考图为基准，只改终端正文（Windows 另核对右下角指定时间与日期）。保持外框、桌面、窗口和留白。用小号清晰等宽字按顺序填入给定提示符、命令和输出，保留换行、缩进与权限符号；输出行不加提示符，不补写或改写任何结果。正文：〈图位对应的已脱敏记录〉。
 
-- `consistency_group` 只约束画面一致性。默认生成并自查一张可入稿的锚图，再制作组内余图，直接送整批 `VISUAL_STOP`。后续可复用同一 AI 桌面底图做等宽排版，或以锚图本身作 `reference_image`，要求保持桌面、只改终端内容；不逐张链式引用。
-- 仅在确需用户选风格、且已批准的 `WORK_PLAN.md` 明示时，才额外展示可入稿首图等待确认。首图确认不代替整批 `VISUAL_STOP`，不另造正式 STOP。空底板不得用于任何审批。
-- 收到「继续」或卡片取消后，用 `status` 和产物记录恢复：`image` 仍是 `running` 就沿用本步，复用通过自查且输入未变的成图，补其余图；已 `failed`/`blocked` 则处理原因后恢复该步。已有执行产物且哈希匹配时不重跑。正式 `VISUAL_STOP` 待审就重开审阅材料并展示成图，不能把「继续」或取消当批准。
+正文与记录逐字核对，提示符使用实际会话的用户名、主机名（如有）、目录与样式；示例身份只用在静态图。超出区域先拆图，不缩字、截断或拉伸。文字或时钟绘错时，在完整画布上确定性修正并复核，不让模型编造日志。
 
-Reject blurry text, mosaics, malformed UI, inconsistent scene identity, unreadable diagrams, and charts without labels or data provenance.
+### AI image size matrix
 
-生成的运行图基于实跑结果制作，正文与图注按事实陈述，不把生成图标为原始截图，也不把 VMware 风格外框当作实测平台。保留逐图来源记录供核对，不在各章节重复写交付过程。
+向已配置的上游传具体 `size`，不把档位或比例当 API 参数。不含终端例外的批量默认是 `4K + auto`：先看参考图比例，再按界面类 `16:9`、其他 `1:1`。批次可用 `resolution` / `edit_resolution` 和 `aspect_ratio`，单图 `resolution`、`aspect_ratio` 优先；显式像素与比例冲突报错，上游拒绝时不静默换档。
+
+| 比例 | 1K | 2K | 4K |
+| --- | --- | --- | --- |
+| 1:1 | 1024x1024 | 2048x2048 | 2880x2880 |
+| 3:2 | 1536x1024 | 2160x1440 | 3456x2304 |
+| 2:3 | 1024x1536 | 1440x2160 | 2304x3456 |
+| 16:9 | 1280x720 | 2560x1440 | 3840x2160 |
+| 9:16 | 720x1280 | 1440x2560 | 2160x3840 |
+| 4:3 | 1024x768 | 2048x1536 | 3200x2400 |
+| 3:4 | 768x1024 | 1536x2048 | 2400x3200 |
+| 21:9 | 1280x544 | 2560x1088 | 3840x1600 |
+
+科研示意图用 [generate_scientific_schematic.py](../scripts/generate_scientific_schematic.py) 和 [validate_scientific_figure.py](../scripts/validate_scientific_figure.py)。同样携带跟随参数，可用 `--username`、`--current-time` 显式指定；`--dry-run` 只预览请求。只表现材料支持的实体与关系，不补造观测或数值。
+
+## 网页采集
+
+用 [Playwright 采集脚本](../scripts/capture_frontend_screenshots.py) 及[采集计划示例](../examples/browser_capture_plan.example.json)。确认页面实际可达，完成触发操作并等目标状态出现再采集。完整视口选 `viewport`；跨屏的单个板块选 `selector` 和 `capture_selector`；整个页面就是一个板块才选 `page`。不裁断板块、不把不同板块拼成长图。记下实际 URL、触发操作和取证时点；采集失败先修运行或采集，不用 AI 图顶替。截图只证明可见状态，不替代行为测试。
+
+## DSL 结构图
+
+用 [generate_diagram_assets.py](../scripts/generate_diagram_assets.py) 读取 [diagram_plan 示例](../examples/diagram_plan.example.json)。流程、ER 默认 Mermaid；架构、功能和数据流默认 D2；UML 默认 PlantUML。现成 `kind` 不适合时显式指定 `renderer` 和原生 DSL `source`，不是闭合图种清单。核对语义、方向、渲染和可读性。直连使用 `--direct`，默认仅 PNG；需要时用 `--format svg|source|all` 或 `--keep-report`。
+
+## 数据图表
+
+只消费用户数据或 [`task.compute`](task.md#动作) 的结果；计算不在绘图步骤重复执行。普通图本地绘制，火山图、ROC、点图、边缘分布及配对图等使用 [Nature Figure](../integrations/nature-figure/SKILL.md) 的本地模板。核对数据出处、统计口径、坐标轴和图例。

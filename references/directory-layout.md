@@ -7,6 +7,7 @@ integrated capabilities, and generated run data.
 autoflow/
 ├── SKILL.md                 # compact entrypoint and routing rules
 ├── modules/                 # task/image/office/video/package contracts (office dispatches by format)
+├── assets/                  # reusable reference images bundled with the Skill
 ├── integrations/            # audited local capability implementations
 ├── user_skills/             # ignored, user-cloned GitHub knowledge Skills
 ├── scripts/                 # CLI, adapters, validators, and executors

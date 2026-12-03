@@ -1,6 +1,6 @@
 # Office submodule: excel (.xlsx)
 
-Dispatched from `modules/office.md` when `format=excel`. All edits run through
+由 [Office 格式路由](../office.md#格式路由)在 `format=excel` 时分发。All edits run through
 `officecli`; validation follows `scripts/office_engine.py` + `scripts/validate_office.py`.
 Read the official operating manual in [officecli SKILL.md](../../integrations/officecli/SKILL.md) first —
 this submodule applies it to XLSX workflows, it does not replace it.
@@ -27,9 +27,7 @@ this submodule applies it to XLSX workflows, it does not replace it.
 
 - sheet count matches the plan and every declared sheet has a worksheet part;
 - no unresolved placeholders or Agent/AI voice in cell text;
-- an undeterminable cell value is left blank with no explanatory note, never a
-  note describing what is missing — see the
-  [report fill rules](../office.md#report-fill-rules-all-report-formats);
+- 不确定且非必验的单元格保持空白，不填解释性占位或猜测值；保留模板公式和固定工作表。
 - rendered review recorded in the plan.
 
 ## Render review

@@ -2,7 +2,7 @@
 
 ## What this is
 
-AutoFlow 是一个跑在 Agent（Claude Code / Codex 等）里的通用任务引擎：给它一个需求——最典型的是大学生的实验报告要求——它自动查资料、搭项目、做图表、写报告，直到打包交付。与黑盒自动化的区别：关键节点停下等用户确认（STOP 门），每个产物落盘可查，中断可续跑。
+AutoFlow 在 Agent 中按需求编排可验证的成果：实操先在获授权环境执行并留证，开发交付可运行项目，其他模块按需接入。独立小任务可直连；托管任务保留成果、验收与审批记录，可中断恢复。
 
 ## Audience
 
@@ -12,7 +12,7 @@ AutoFlow 是一个跑在 Agent（Claude Code / Codex 等）里的通用任务引
 ## Surfaces
 
 - GitHub 仓库 README（双语）。
-- GitHub Pages 落地页（`docs/index.html`，https://qiuy-collab.github.io/AutoFlow.skill/）：中文为主，展示真实产出物（Word 渲染页、截图、图表、diagram），引导访客到 GitHub 安装。
+- GitHub Pages 落地页（[本地入口](docs/index.html)，[线上站点](https://ravicc02.github.io/AutoFlow.skill/)）：中文为主，展示真实产出物（Word 渲染页、截图、图表、diagram），引导访客到 GitHub 安装。
 
 ## Register
 

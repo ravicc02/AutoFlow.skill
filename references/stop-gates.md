@@ -38,7 +38,7 @@ Ask the user to select a rank, reject all candidates, or request another search.
 
 ## VISUAL_STOP
 
-Activated by a completed visual step in managed mode. 图像步骤默认完成整批并自查后送审，空底板和失败预览不得送审。若卡片取消或收到「继续」，按[图像恢复规则](../modules/image.md#一致性与恢复)续作或重新展示待审批次，不代为批准。Before asking for approval, show:
+托管流程中，声明了视觉审批的步骤完成后开启此门。图像默认整批自查后送审；只有获批计划明确要求选风格，才单独展示可入稿首图。空底板或失败预览不得送审。若卡片取消或收到「继续」，先查状态：仍在制作则复用输入未变且已自查的成图；已待审则重新展示该批次，不代为批准。审批前展示：
 
 - The actual new images, rendered slides, or sampled video frames—not filenames alone.
 - Each artifact's purpose and downstream use.
@@ -59,7 +59,7 @@ Activated after every managed workflow step is completed or skipped and no earli
 - Known limitations, or an explicit statement that none remain.
 - The absolute path to `delivery_review.json` and supporting manifest/requirement map.
 
-Word 实操报告使用与当前文档哈希匹配的首次 `office.validation` 和已有版面审阅证据，不在本关重复执行 Word 结构检查、PDF 渲染或逐页复检。证据缺失、失败或与当前文件不匹配时，回到 Word 步骤补齐；工作流 `validate`、打包复验和交付审批照常。
+模块产物复用与当前文件哈希匹配的验收证据；Word 的首验复用见[报告交付](../modules/office/word.md#report-handoff)。
 
 Ask the user to sign off the delivery or identify the exact deliverable/requirement to revise. Approval is rejected unless every required requirement and registered artifact is present and correct. Approving it marks the run completed.
 

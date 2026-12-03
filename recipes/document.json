@@ -1,50 +1,16 @@
 {
   "name": "document",
-  "description": "Prepare source material when needed, optionally create visuals, and produce a Word document.",
+  "description": "生成和验收托管 Word。仅在确实要消费上游结果时，给 Word 增加对应的 needs 和 inputs。",
   "steps": [
-    {
-      "id": "task",
-      "module": "task",
-      "action": "research",
-      "needs": [],
-      "inputs": [
-        "request"
-      ],
-      "outputs": [
-        "task.result"
-      ],
-      "validator": "artifacts_exist",
-      "optional": true
-    },
-    {
-      "id": "image",
-      "module": "image",
-      "action": "diagram",
-      "needs": [],
-      "inputs": [
-        "request"
-      ],
-      "outputs": [
-        "image.assets"
-      ],
-      "validator": "artifacts_exist",
-      "gate_after": "visual",
-      "optional": true
-    },
     {
       "id": "word",
       "module": "office",
       "action": "create",
+      "format": "word",
       "needs": [],
-      "inputs": [
-        "request"
-      ],
-      "outputs": [
-        "office.document",
-        "office.validation"
-      ],
-      "validator": "office_acceptance",
-      "format": "word"
+      "inputs": ["request"],
+      "outputs": ["office.document", "office.validation"],
+      "validator": "office_acceptance"
     }
   ]
 }

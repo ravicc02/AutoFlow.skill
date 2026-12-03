@@ -4,8 +4,24 @@
 
 ## [Unreleased]
 
+### Added
+
+- 内置两张已确认的终端底图：Linux（VMware 风格的 Ubuntu 桌面）和 Windows（Windows 11 + PowerShell，任务栏分行显示时间与日期）。素材位于 `assets/terminal/`，保留原始 PNG 尺寸。
+
 ### Changed
 
+- 主入口按实操与开发区分任务；普通 Office、开发交付与组合配方只预置需要的步骤。路由指向动作章节，计划校验图位与图像动作、输入与上游依赖是否匹配。
+- 重复提示词和填写规范收回各自模块。Windows、Linux 终端图从首图起编辑固定底图；生图和科研示意图随请求携带用户名、带时区的当前时间。VMware 只是 Linux 底图样式，旧计划仍可读取旧验收记录。正文润色和模板专属检查归 [Word 模块](modules/office/word.md#报告写作与润色)。
+- 计划审批前核对无归档交付的成品与验收报告路径，区分「只交 Word、不打 ZIP」和「交付目录只能有一个 Word」；提前说明现有校验限制，不跳过首验或擅自打包。
+
+### Fixed
+
+- 内置 Linux 改图保留完整桌面与 VMware 外框，拒绝裁切结果、空底图和缺框缓存。找不到显式生图配置时直接报错，不再运行示例。
+- 修复 GitHub 仓库、发布和产品页的迁移引用；新增逐配方、动作、模板边界和本地链接回归。
+
+### 此前的迭代记录
+
+以下保留历史变更；如有冲突，以当前模块规范为准。
 - 继续迁移历史遗留的判断类硬校验，并修复一个交付阻断缺陷：`validate_office.py` 之前仍用宽泛词表把 R4 模板指令残留（`no_template_instructions_in_body`）、R5 叙述视角与语气（`no_agent_voice`／`no_student_third_person`／`report_uses_first_person`）、R7 空槽占位说明（`no_empty_slot_notes`）判为失败，与 `references/judgment-rules.md`／`docx_fill_rules.md` 已声明的「Agent 判断」矛盾；现降级为 `template_instruction_review`／`agent_voice_review`／`student_third_person_review`／`first_person_review`／`empty_slot_note_review`（status=info 线索，不阻断），word/ppt/excel 三分支一致。字面占位符（`no_unresolved_placeholders`）与批注（`no_review_comments`）等确定性项仍硬判。同时修复 `autoflow_core.validate_office_acceptance`：此前把任何 `status != "passed"` 判失败，会把新增的 `info` 线索误当交付失败拦截；现只拦 `status == "failed"` 或畸形条目。新增回归覆盖「info 不阻断、failed 仍阻断」。
 - 把「判断类规则」从脚本硬判定移交给 Agent。新增 `references/judgment-rules.md`（R1–R8 + 按任务路由表），收录依赖指导书内容、上下文和更换文档后即失效的规则：内容清单不等于目录（R1）、运行平台与声明一致（R2）、正文图注不写交付侧辅助标签和来源降级（R3）、模板指令与批注残留（R4）、叙述视角与语气（R5）、运行配图的构图与身份一致性（R6）、空槽处理（R7）、课程实测与交付范围划分（R8）。脚本（`validate_office.py`、`autoflow_core.py`）相应降级：`no_delivery_notes`→`delivery_note_review`（status=info 线索，不阻断）、`outline_not_copied_from_guidebook`／`no_standalone_evidence_chapter`→`outline_review`（status=info 线索，不套用跨文档固定阈值）；VMware 批次不再套用上一份实验的固定比例/留白百分比，只保留结构项（图位对齐、文件、哈希、16:9 画幅、`prompt_username`／`prompt_hostname`／`hostname_output` 字段自洽、拒绝占位账号与兼容层标识），构图好坏由 Agent 依当前参考图判断。`overall_pass` 改为只要无 `failed` 即通过，`info` 提示不阻断交付。文档（SKILL 核心原则、Office/DOCX/Word、虚拟机生图 SOP、Task 模块）同步写明各规则的适用范围、判断依据、必查项与通过标准，并指向对应 R 条款；回归覆盖线索产出与「脚本不再判失败」的行为。
 - 把「专题目录」「运行平台自洽」两项从单次实验规则改为通用规范：需求/指导书的内容清单只作覆盖清单，正文按交付物自身逻辑编排（专题、流程阶段、模块、时间线），该原则升到 SKILL 核心原则，对 Word 及其他报表格式一致生效，不再依赖某个模板的章节号。平台规则改为「先声明运行平台，再核对正文、图注与画面」，按声明平台拒绝不相符的外部宿主/兼容层标识，不再写死某一个平台。回归覆盖未声明/声明 Linux/声明 Windows 三种情形，并更新文档路由断言为通用表述。
@@ -145,6 +161,6 @@
 
 - AutoFlow Schema 1.0 不兼容旧版 AutoLab `workflow.json`；旧任务需要重新执行 `autoflow init`。
 
-[3.3.0]: https://github.com/qiuy-collab/AutoFlow.skill/releases/tag/v3.3.0
-[3.2.0]: https://github.com/qiuy-collab/AutoFlow.skill/releases/tag/v3.2.0
-[3.1.0]: https://github.com/qiuy-collab/AutoFlow.skill/releases/tag/v3.1.0
+[3.3.0]: https://github.com/ravicc02/AutoFlow.skill/releases/tag/v3.3.0
+[3.2.0]: https://github.com/ravicc02/AutoFlow.skill/releases/tag/v3.2.0
+[3.1.0]: https://github.com/ravicc02/AutoFlow.skill/releases/tag/v3.1.0

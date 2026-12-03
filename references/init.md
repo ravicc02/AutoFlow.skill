@@ -27,7 +27,8 @@ python -m pip install -r requirements.txt
 | .NET SDK for Minimax Word | `dotnet --version` | Use the official .NET installer or the host package manager, for example `winget install --id Microsoft.DotNet.SDK.8 -e`, `brew install dotnet-sdk`, or `sudo apt-get install dotnet-sdk-8.0`. |
 | Browser capture | `python -c "import playwright"` | `python -m pip install playwright`, then `python -m playwright install chromium`. If the browser is not on `PATH`, set `AUTOFLOW_BROWSER_PATH` to its executable. |
 | Mermaid diagrams | `mmdc --version` | `npm install -g @mermaid-js/mermaid-cli` |
-| D2 diagrams | `d2 --version` | Install D2 with the host package manager or the official D2 installer. |
+| D2 diagrams | `d2 --version` | Use the host package manager or the [official D2 installer](https://d2lang.com/tour/install/). |
+| PlantUML diagrams | `plantuml -version` | Install PlantUML and its required Java runtime. |
 | Office documents | `officecli --version` | Follow the platform-specific installer in `integrations/officecli/SKILL.md`. |
 | Video processing | `ffmpeg -version` | Use the host package manager, for example `winget install --id Gyan.FFmpeg -e`, `brew install ffmpeg`, or `sudo apt-get install ffmpeg`. |
 

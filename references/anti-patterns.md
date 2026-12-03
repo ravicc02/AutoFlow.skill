@@ -18,7 +18,7 @@ These rules are hard failures, not suggestions.
 | Report a run waiting at a STOP as a completed end-to-end evaluation | Use `eval-status`; report `checkpoint_pass` separately and reserve `full_test_pass` for completed workflows. |
 | Force Word validation or PPT rendering on unchanged inputs by default | Reuse fingerprinted caches; force only for changed policy or cache diagnosis. |
 | Retry a failed step indefinitely | Respect its per-revision `max_attempts`; diagnose the repeated failure, then reopen it with `revise`. |
-| Load every integrated methodology Skill for every step | Use compact routing; request `--full` only when a specific method is needed. |
+| Load unrelated modules or Skills | Follow the route's module and action documents only; `--full` is a compatibility alias, not an overlay loader. |
 | Mark an upstream package integrated while runtime code still comes from a user Skill or source checkout | Copy the required local core into `integrations/`, declare every path, and pass the self-containment catalog. |
 | Pass object-shaped `sections` to the integrated Word create command | Use the executable's flat `heading` / `paragraph` / `pagebreak` array contract. |
 | Pass an unverified or character style to `insert-paragraph --style` | Resolve an existing paragraph style ID/name first; unknown styles must fail. |

@@ -12,7 +12,7 @@ Read this reference when preparing PLAN_STOP or DELIVERY_STOP, or when a run inc
 - a validation status;
 - optional scoring weight and notes.
 
-`planned_figures` maps each planned visual to known requirement ids and one image route: `capture`, `ai`, `diagram`, or `chart`.
+`planned_figures` 只登记图像模块要制作或采集的图，注明 `requirement_ids` 和 `route`（`capture`、`ai`、`diagram`、`chart`）。每张图必须匹配声明该动作的步骤；候选不唯一时填 `step_id`。已由用户提供、只复用的原图直接映射需求与来源，不虚建图像步骤。
 
 ### 运行配图的逐图验收
 
@@ -21,7 +21,27 @@ Read this reference when preparing PLAN_STOP or DELIVERY_STOP, or when a run inc
 - **命令行结果 → `ai`**：写出产生画面的实际执行步骤、预期产物文件或日志段，以及要和原始输出核对的内容。例如「F03 → Word 运行结果 → `verify_stats.py` 日志 → 图中总词数、汇总值与日志一致」。不以预期输出替代未产生的产物。
 - **开发项目网页 → `capture`**：写出真实浏览器中的触发操作、采集时机和可见状态。例如「还书：在借阅记录点击归还，等该记录显示‘已归还’后采集；核对记录标识与状态」。只写「还书成功截图」不够。若页面路径待 `SOURCE_STOP` 或实现后确定，先写可由用户界面到达的入口和操作，不编造 URL。截图只能证明画面可见的状态；重启持久化、并发等行为另用实际测试结果证明。
 
-Before DELIVERY_STOP approval, set the map status to `verified` and every required validation status to `passed`. The core verifies that mapped evidence exists in `.autoflow/config/artifact_manifest.json`.
+AI 图位注明 `scene`（`terminal`、`app`、`ui`、`static`）；终端图另填 `terminal_os: "linux"` 或 `"windows"`，非实操的演示可标 `static_demo: true`。在 `image.assets` 目录根部登记 `terminal_review.json`，例如：
+
+```json
+{
+  "figures": {
+    "F03": {
+      "file": "img_003.png",
+      "sha256": "成图的 SHA-256",
+      "scene_passed": true,
+      "content_passed": true,
+      "username": "会话用户名",
+      "current_time": "2026-12-03T02:29:00+08:00",
+      "prompt": "画面中的完整终端提示符"
+    }
+  }
+}
+```
+
+看过全图、核对身份、时间、日志和布局后才写通过；脚本只检查图位、文件、哈希和字段，不识别画面。登记前同步保留来源文件或日志段。旧计划中的 `scene: "vmware"` 仍读取其原来的 `vmware_review.json`，不是新任务分类或新图位的推荐写法。视觉审批以[审批门](stop-gates.md#visual_stop)为准。
+
+在交付审批前，将清单状态改为 `verified`，本次必验项记录为 `passed` 并能在 `.autoflow/config/artifact_manifest.json` 找到已登记证据。
 
 ### Word 报告范围与课程验收
 
@@ -29,52 +49,15 @@ Before DELIVERY_STOP approval, set the map status to `verified` and every requir
 
 - **本次交付必验项**：模板、正文、已计划配图、Word 首次验收等，设 `required: true`，映射到本次实际交付证据。`target_tier` 写明「Word 报告制作，不含课程实测验收」，不承诺课程满分或达标。
 - **范围外课程实测项**：仅由指导书要求、未由用户委托取证的实测条件，保留条款来源和验收标准。没有原始证据时设 `required: false`、`evidence_artifacts: []`、`validation.status: pending`，在 `notes` 记录原因和对课程验收的影响。不在 `delivery_review.json.requirement_results` 填通过；在计划和交付限制中说明。`verified` 仅表示本次交付的必验项通过。
-- **本地运行与图位**：需要命令行结果时，在 `WORK_PLAN.md` 写清本地环境、完整步骤、产物验收及逐图来源。将本次本地运行及其产物映射到本次交付必验项（`task.result`、`task.run_artifacts`），计划中每张运行结果图对应具体的预期输出，制图后绑定实际产物。复用原图记录来源；静态示意只映射文档说明项；生图不映射个人或指定环境的原始实测证明。这些区分只在内部需求映射中保留，不写入报告正文、图注或对外对话。`planned_figures` 只登记已计划制作或插入的图，`route` 填对应场景路由。
+- **运行及配图**：本次委托的运行映射到 `task.result` 和 `task.run_artifacts`；图位按[逐图验收](#运行配图的逐图验收)绑定实际产物。静态示意只映射说明项；生成图不证明原始实测。按事实区分实际平台、原始取证和生成配图，不隐去会影响结论的限制。
 
 不得用这项规则降格用户明确委托的原始证据交付，也不得降低 Word 首次验收或放行缺失的本次必验项。
 
 ## Office plan and report
 
-Write `.autoflow/intermediate/plans/office.json` using schema `autoflow/office-plan/1.0`. For template-based coursework, enable preservation, caption pairing, student voice, and rendered review. Run the officecli engine checks first:
+在 `.autoflow/intermediate/plans/office.json` 使用 `autoflow/office-plan/1.0`。按[格式路由](../modules/office.md#格式路由)选择对应文档，只启用该格式与本次模板需要的检查。运行顺序见 [Office 校验与渲染](../modules/office.md#校验与渲染)；`info` 是给 Agent 的语义复核线索，不是确定性失败。
 
-Report fills also carry content rules the Agent judges against the current
-template/guidebook (see [judgment-rules](../references/judgment-rules.md)): a slot the
-material cannot determine stays blank with no explanatory note (R7), and the report
-speaks in the student's first person (R5). The validator emits advisory clues
-(`empty_slot_note_review`, `agent_voice_review`, `student_third_person_review`,
-`first_person_review`, status=`info`) but does not fail delivery on a word match.
-Leaving a slot blank is valid; writing "TBD"/"待补充" into it is not. See the
-[DOCX fill rules](../docs/prompts/docx_fill_rules.md#judged-checks-script-gives-clues-agent-decides).
-
-```bash
-python scripts/office_engine.py validate \
-  --document <output.docx> --format word \
-  --template <template.docx> --source <source.docx> \
-  --report <run>/.autoflow/intermediate/artifacts/office_engine_validation.json
-```
-
-Then run:
-
-```bash
-python scripts/validate_office.py \
-  --document <output.docx> --format word \
-  --template <template.docx> \
-  --plan <run>/.autoflow/intermediate/plans/office.json \
-  --engine-report <run>/.autoflow/intermediate/artifacts/office_engine_validation.json \
-  --report <run>/.autoflow/intermediate/artifacts/office_validation.json
-```
-
-The same two commands cover `.pptx` (`--format ppt`) and `.xlsx` (`--format excel`).
-Register both `office.document` and `office.validation`. The core rejects an
-office step if the report is failed, incomplete, stale, or refers to a different
-file hash.
-
-For complex Word reports and theses, the plan should also set
-`require_title=true`, `minimum_heading_count` to the expected heading count,
-and `require_toc=true`. `minimaxdocx`/`minimax-docx` may author the document;
-`officecli` remains the common validator and renderer. A plain-text line named
-目录 or a stale `Update field to see table of contents` message is not a valid
-TOC.
+托管登记 `office.document` 与 `office.validation`。验收报告失败、不完整、过期，或其文件路径和哈希与成稿不符，均不得完成节点。
 
 ## Video report
 

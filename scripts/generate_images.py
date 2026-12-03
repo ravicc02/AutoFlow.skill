@@ -14,7 +14,22 @@ import requests
 from requests.exceptions import RequestsDependencyWarning
 
 from env_config import load_skill_env
+from image_request_context import (
+    LINUX_TERMINAL_RESOLUTION,
+    context_prompt,
+    request_time,
+    request_username,
+    resolve_request_context,
+    terminal_reference,
+)
 from image_size import normalize_resolution as normalize_image_resolution, resolve_batch_size
+from linux_terminal_frame import (
+    LINUX_FRAME_PROMPT,
+    cached_linux_terminal_has_full_frame,
+    composite_linux_terminal_edit,
+    is_linux_canvas_size,
+    is_linux_terminal_base,
+)
 
 warnings.filterwarnings("ignore", category=RequestsDependencyWarning)
 
@@ -143,20 +158,6 @@ def load_fixed_clarity_prompt() -> str:
     return FIXED_CLARITY_PROMPT_FALLBACK
 
 
-def resolve_reference_image(config_path: Path, raw_reference_image: str, image_name: str) -> str:
-    ref_path = Path(raw_reference_image).expanduser()
-    if not ref_path.is_absolute():
-        ref_path = (config_path.parent / ref_path).resolve()
-    else:
-        ref_path = ref_path.resolve()
-    if not ref_path.exists():
-        raise SystemExit(
-            f"{image_name}: reference_image '{raw_reference_image}' does not exist "
-            f"(resolved to {ref_path}). img2img fixup must stop instead of falling back to txt2img."
-        )
-    return str(ref_path)
-
-
 def prepare_image_task(
     config_path_obj: Path,
     config: dict,
@@ -177,17 +178,19 @@ def prepare_image_task(
     prompt = str(image_config.get("prompt", "") or "").strip()
     mode = image_config.get("mode", policy.get("default_mode", "generic"))
     fixup_type = str(image_config.get("fixup_type", "") or "").strip().lower()
-    raw_reference_image = image_config.get("reference_image")
-
     if fixup_type and fixup_type not in {"clarity", "content"}:
         raise SystemExit(f"{name}: unsupported fixup_type '{fixup_type}'. Use 'clarity' or 'content'.")
 
+    try:
+        terminal_os, reference = terminal_reference(image_config, config_path_obj.parent)
+        context = resolve_request_context(config, image_config, terminal=bool(terminal_os))
+    except ValueError as exc:
+        raise SystemExit(f"{name}: {exc}") from exc
+    ref_image = str(reference) if reference else None
+    if terminal_os:
+        policy["crop_browser_chrome"] = False
     lint_errors = lint_prompt(policy, name, prompt, mode)
-    ref_image = None
     full_prompt = build_full_prompt(config.get("global_prompt", ""), prompt, policy, mode)
-
-    if raw_reference_image:
-        ref_image = resolve_reference_image(config_path_obj, raw_reference_image, name)
 
     if fixup_type:
         if not ref_image:
@@ -196,16 +199,12 @@ def prepare_image_task(
             full_prompt = load_fixed_clarity_prompt()
         elif not prompt:
             raise SystemExit(f"{name}: content fixup requires a non-empty prompt describing the single targeted correction.")
-    elif raw_reference_image and not ref_image:
-        raise SystemExit(f"{name}: reference_image is required for img2img mode.")
 
     env = load_env_file()
     requested_resolution = image_config.get("resolution", "auto")
     if str(requested_resolution).strip().lower() == "auto":
-        requested_resolution = (
-            config.get("edit_resolution", env.get("IMAGE_EDIT_DEFAULT_RESOLUTION", base_resolution))
-            if ref_image else base_resolution
-        )
+        edit_default = LINUX_TERMINAL_RESOLUTION if is_linux_terminal_base(ref_image) else env.get("IMAGE_EDIT_DEFAULT_RESOLUTION", base_resolution)
+        requested_resolution = config.get("edit_resolution", edit_default) if ref_image else base_resolution
     try:
         per_image_resolution, chosen_ratio = resolve_batch_size(
             requested_resolution,
@@ -231,6 +230,8 @@ def prepare_image_task(
         "skip_existing": bool(policy.get("skip_existing_files", True)) and not force_existing,
         "timeout": timeout,
         "ref_image": ref_image,
+        "terminal_os": terminal_os,
+        **context,
         "model": (image_config.get("model") or config.get("edit_model") or env.get("IMAGE_EDIT_MODEL") or image_model()) if ref_image else (image_config.get("model") or image_model()),
         "fallback_model": (image_config.get("fallback_model") or config.get("edit_fallback_model") or env.get("IMAGE_EDIT_FALLBACK_MODEL") or "") if ref_image else "",
         "method": "img2img" if ref_image else "txt2img",
@@ -460,6 +461,7 @@ def _call_img2img_edits(
     model: str,
     timeout: int,
     silent: bool,
+    raise_on_error: bool = False,
 ) -> Optional[str]:
     """Call /v1/images/edits endpoint for img2img (multipart form upload).
 
@@ -475,7 +477,17 @@ def _call_img2img_edits(
             safe_print(f"[WARN] Reference image not found: {path}")
         return None
 
+    preserve_linux_frame = is_linux_terminal_base(path)
     try:
+        if preserve_linux_frame:
+            try:
+                resolution, _ = resolve_batch_size(resolution, "16:9")
+                width, height = map(int, resolution.split("x"))
+                if not is_linux_canvas_size((width, height)):
+                    raise ValueError(f"{resolution} 不是可用的 16:9 尺寸")
+            except ValueError as exc:
+                raise ImageGenerationError(f"内置 Linux 底图改图须使用完整 16:9 画布：{exc}") from exc
+            prompt = f"{prompt}\n\n{LINUX_FRAME_PROMPT}"
         if not silent:
             safe_print(f"[img2img] {path.name} ({path.stat().st_size:,} bytes) → API")
 
@@ -497,7 +509,7 @@ def _call_img2img_edits(
                 safe_print(f"[img2img] Unexpected response (no data): {result}")
             return None
 
-        return _save_img2img_result(result, output_dir, filename, silent)
+        return _save_img2img_result(result, output_dir, filename, silent, preserve_linux_frame=preserve_linux_frame)
 
     except requests.exceptions.Timeout:
         if not silent:
@@ -508,13 +520,17 @@ def _call_img2img_edits(
             safe_print(f"[CONNECT ERROR] img2img edits: {exc}")
         return None
     except Exception as exc:
+        if raise_on_error and isinstance(exc, ImageGenerationError):
+            raise
         if not silent:
             safe_print(f"[img2img] Error: {exc}")
         return None
 
 
-def _save_img2img_result(result: dict, output_dir: str, filename: str, silent: bool) -> Optional[str]:
-    """Save the result image from an img2img edits API response."""
+def _save_img2img_result(
+    result: dict, output_dir: str, filename: str, silent: bool, *, preserve_linux_frame: bool = False,
+) -> Optional[str]:
+    """保存改图结果；内置 Linux 底图只采纳与原画布对齐的终端正文。"""
     image_data = result["data"][0]
     output_path = Path(output_dir).expanduser().resolve()
     output_path.mkdir(parents=True, exist_ok=True)
@@ -523,22 +539,29 @@ def _save_img2img_result(result: dict, output_dir: str, filename: str, silent: b
     if "url" in image_data:
         image_response = requests.get(image_data["url"], timeout=30)
         image_response.raise_for_status()
-        file_path.write_bytes(image_response.content)
-        return str(file_path)
+        raw = image_response.content
+    elif "b64_json" in image_data:
+        raw = base64.b64decode(image_data["b64_json"])
+    else:
+        if not silent:
+            safe_print("img2img edits response did not contain image data")
+        return None
 
-    if "b64_json" in image_data:
-        file_path.write_bytes(base64.b64decode(image_data["b64_json"]))
-        return str(file_path)
-
-    if not silent:
-        safe_print("img2img edits response did not contain image data")
-    return None
+    if preserve_linux_frame:
+        try:
+            canvas = composite_linux_terminal_edit(raw)
+        except (OSError, ValueError) as exc:
+            raise ImageGenerationError(str(exc)) from exc
+        canvas.save(file_path, format="PNG")
+    else:
+        file_path.write_bytes(raw)
+    return str(file_path)
 
 
 def generate_image_single(
     prompt: str,
     output_dir: Optional[str] = None,
-    resolution: str = DEFAULT_IMAGE_RESOLUTION,
+    resolution: Optional[str] = None,
     filename: Optional[str] = None,
     silent: bool = False,
     base_url: Optional[str] = None,
@@ -547,9 +570,27 @@ def generate_image_single(
     ref_image: Optional[str] = None,
     model: Optional[str] = None,
     raise_on_error: bool = False,
+    *,
+    username: str | None = None,
+    current_time: str | None = None,
+    terminal_os: str | None = None,
+    clock_time: str | None = None,
 ):
-    """Generate a single image. Set ref_image to a local file path for img2img mode (uses /v1/images/edits)."""
-    resolution = normalize_resolution(resolution)
+    """生成单图；有 reference_image 时走参考图编辑。"""
+    try:
+        terminal_os, reference = terminal_reference({"terminal_os": terminal_os, "reference_image": ref_image}, Path.cwd())
+        ref_image = str(reference) if reference else None
+        username = request_username(username, terminal=bool(terminal_os))
+        current_time = request_time(current_time)
+        clock_time = request_time(clock_time, field="clock_time") if clock_time is not None else None
+    except ValueError as exc:
+        if raise_on_error:
+            raise ImageGenerationError(str(exc)) from exc
+        if not silent:
+            safe_print(str(exc))
+        return None
+    default_size = LINUX_TERMINAL_RESOLUTION if is_linux_terminal_base(ref_image) else DEFAULT_IMAGE_RESOLUTION
+    resolution = normalize_resolution(resolution or default_size)
     model = model or image_model()
 
     if not base_url or not api_key:
@@ -565,6 +606,8 @@ def generate_image_single(
     output_path = Path(output_dir).expanduser().resolve()
     output_path.mkdir(parents=True, exist_ok=True)
 
+    prompt = context_prompt(prompt, username, current_time, windows=terminal_os == "windows", clock_time=clock_time)
+
     # --- img2img: route to /v1/images/edits (multipart form) ---
     if ref_image:
         return _call_img2img_edits(
@@ -578,6 +621,7 @@ def generate_image_single(
             model=model,
             timeout=timeout,
             silent=silent,
+            raise_on_error=raise_on_error,
         )
 
     # --- txt2img: /v1/images/generations (JSON body) ---
@@ -595,7 +639,7 @@ def generate_image_single(
     }
 
     if not silent:
-        safe_print(f"Generating image with prompt: {prompt}")
+        safe_print(f"Generating image: {filename or '(single image)'}")
         safe_print(f"API endpoint: {url}")
 
     try:
@@ -660,7 +704,7 @@ def probe_upstream_once(base_url: str, api_key: str, timeout: int, model: str) -
     }
     data = {
         "model": model,
-        "prompt": "generate a small dog image",
+        "prompt": context_prompt("generate a small dog image", request_username(), request_time()),
         "n": 1,
         "size": "1024x1024",
         "quality": "high",
@@ -710,18 +754,20 @@ def generate_image_task(task_info: dict) -> Dict:
     file_path = Path(output_dir) / f"{name}.png"
 
     if skip_existing and file_path.exists():
-        safe_print(f"[{index}/{total}] [SKIP] {name} already exists")
-        return {
-            "success": True,
-            "name": name,
-            "file": str(file_path),
-            "error": None,
-            "skipped": True,
-            "method": method,
-            "fixup_type": fixup_type,
-            "resolution": resolution,
-            "aspect_ratio": aspect_ratio,
-        }
+        if not is_linux_terminal_base(ref_image) or cached_linux_terminal_has_full_frame(file_path):
+            safe_print(f"[{index}/{total}] [SKIP] {name} already exists")
+            return {
+                "success": True,
+                "name": name,
+                "file": str(file_path),
+                "error": None,
+                "skipped": True,
+                "method": method,
+                "fixup_type": fixup_type,
+                "resolution": resolution,
+                "aspect_ratio": aspect_ratio,
+            }
+        safe_print(f"[{index}/{total}] {name} 的缓存不符合 Linux 全画布要求，重新改图。")
 
     if not isinstance(max_retries, int) or not 1 <= max_retries <= 10:
         raise ValueError("max_retries must be between 1 and 10")
@@ -735,6 +781,8 @@ def generate_image_task(task_info: dict) -> Dict:
                     prompt=prompt, output_dir=output_dir, resolution=resolution,
                     filename=name, silent=False, base_url=base_url, api_key=api_key,
                     timeout=timeout, ref_image=ref_image, model=model, raise_on_error=True,
+                    username=task_info.get("username"), current_time=task_info.get("current_time"),
+                    terminal_os=task_info.get("terminal_os"), clock_time=task_info.get("clock_time"),
                 )
                 if result:
                     safe_print(f"[{index}/{total}] [OK] {name}")
@@ -743,6 +791,8 @@ def generate_image_task(task_info: dict) -> Dict:
                         "skipped": False, "method": method, "fixup_type": fixup_type,
                         "resolution": resolution, "aspect_ratio": aspect_ratio,
                         "model": model, "fallback_used": model != primary_model,
+                        **{key: task_info[key] for key in ("username", "current_time", "clock_time")
+                           if task_info.get(key) is not None},
                     }
                 safe_print(f"[{index}/{total}] [FAIL] {name}, retrying...")
                 last_error = "empty image generation result"
@@ -806,7 +856,10 @@ def generate_from_config(
     safe_print(f"timeout: {timeout}s")
     safe_print("-" * 50)
 
-    output_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        config["current_time"] = request_time(config.get("current_time"))
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
 
     if not base_url or not api_key:
         raise SystemExit("No upstream configured in .env. Set BASEURL and APIKEY.")
@@ -845,6 +898,7 @@ def generate_from_config(
         safe_print("No tasks to process. Exiting cleanly.")
         return []
 
+    output_dir.mkdir(parents=True, exist_ok=True)
     safe_print(f"starting {len(tasks)} task(s)...")
     start_time = time.time()
     results: List[Dict] = []
@@ -944,7 +998,7 @@ def probe_upstream_img2img(
         with path.open("rb") as fh:
             files = {"image": (path.name, fh, "image/png")}
             data = {
-                "prompt": "enhance this image with better lighting and sharpness, keep same content",
+                "prompt": context_prompt("Enhance sharpness only; preserve all source content.", request_username(), request_time()),
                 "model": model,
                 "n": "1",
                 "size": "1024x1024",
@@ -1020,7 +1074,11 @@ def parse_args():
     parser.add_argument("--config", "-c", help="Path to prompt_config.json (default: examples/prompt_config.example.json)")
     parser.add_argument("--check", action="store_true", help="Test upstream API connectivity without generating images")
     parser.add_argument("--prompt", "-p", help="Single test prompt (used with --check or standalone test)")
-    parser.add_argument("--ref-image", "-r", help="Path to a reference image for img2img mode (single-image test with --prompt)")
+    parser.add_argument("--ref-image", "-r", help="单图编辑使用的参考图路径")
+    parser.add_argument("--terminal-os", choices=("linux", "windows"), help="按终端系统选默认底图，仅用于 --prompt")
+    parser.add_argument("--username", help="可传给图像上游的用户名，仅用于 --prompt")
+    parser.add_argument("--current-time", help="本次出图时间（带时区 ISO 8601），仅用于 --prompt")
+    parser.add_argument("--clock-time", help="界面需呈现的已记录时间（带时区 ISO 8601），仅用于 --prompt")
     parser.add_argument("--timeout", "-t", type=int, default=None, help="Request timeout in seconds (default: 120).")
     parser.add_argument("--force-existing", action="store_true", help="Regenerate even when the target image file already exists.")
     return parser.parse_args()
@@ -1047,48 +1105,25 @@ def main():
         raise SystemExit(0 if ok else 1)
 
     if args.prompt:
-        safe_print(f"Test prompt: {args.prompt}")
-        if args.ref_image:
-            safe_print(f"img2img mode: reference image = {args.ref_image}")
-        probe_dir = skill_root() / ".probe_cache"
-        probe_dir.mkdir(exist_ok=True)
-        result = generate_image_single(
-            args.prompt,
-            output_dir=str(probe_dir),
-            ref_image=args.ref_image,
-        )
-        if result:
-            safe_print(f"[SUCCESS] image saved: {result}")
-        else:
-            safe_print("[FAILED] image generation failed")
+        try:
+            result = generate_image_single(
+                args.prompt, output_dir=str(Path.cwd() / ".probe_cache"), ref_image=args.ref_image,
+                username=args.username, current_time=args.current_time, terminal_os=args.terminal_os,
+                clock_time=args.clock_time, timeout=args.timeout or 120, raise_on_error=True,
+            )
+        except ImageGenerationError as exc:
+            raise SystemExit(str(exc)) from exc
+        if not result:
+            raise SystemExit("生图失败，未输出文件。")
+        safe_print(f"[SUCCESS] image saved: {result}")
         return
 
-    timeout = args.timeout or 120
-
-    config_path = args.config
-    if not config_path:
-        if args.check or args.prompt:
-            config_path = str(skill_root() / "examples" / "prompt_config.example.json")
-        else:
-            raise SystemExit(
-                "Batch image generation requires --config <path/to/prompt_config.json>.\n"
-                "The config should be in your AutoFlow run directory.\n"
-                "Example: python generate_images.py --config output/my_project/prompt_config.json"
-            )
-    if not Path(config_path).exists():
-        default_config = skill_root() / "examples" / "prompt_config.example.json"
-        if default_config.exists():
-            config_path = str(default_config)
-        else:
-            safe_print("No config found, and no default example config is available.")
-            raise SystemExit(1)
-
-    safe_print(f"Using config file: {config_path}")
-    generate_from_config(
-        config_path=config_path,
-        timeout=timeout,
-        force_existing=args.force_existing,
-    )
+    if not args.config:
+        raise SystemExit("批量生图需要 --config <prompt_config.json>。")
+    config_path = Path(args.config).expanduser()
+    if not config_path.is_file():
+        raise SystemExit(f"找不到生图配置：{config_path}；未发起生图。")
+    generate_from_config(str(config_path), timeout=args.timeout, force_existing=args.force_existing)
 
 
 if __name__ == "__main__":

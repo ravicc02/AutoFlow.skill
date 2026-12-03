@@ -1,107 +1,26 @@
 {
   "name": "project-and-report",
-  "description": "Search GitHub, adapt or build a runnable project, capture evidence, write a Word report, and package the declared outputs.",
+  "description": "选源、实现并验证可运行项目，用项目证据制作 Word，再打包项目和报告；按需接入配图。",
   "steps": [
     {
-      "id": "source",
-      "module": "task",
-      "action": "research",
-      "source_policy": "github_first",
-      "needs": [],
-      "inputs": [
-        "request"
-      ],
-      "outputs": [
-        "source.plan"
-      ],
-      "validator": "source_plan",
-      "gate_after": "source"
+      "id": "source", "module": "task", "action": "research", "source_policy": "github_first",
+      "needs": [], "inputs": ["request"], "outputs": ["source.plan"],
+      "validator": "source_plan", "gate_after": "source"
     },
     {
-      "id": "build",
-      "module": "task",
-      "action": "build",
-      "source_policy": "github_first",
-      "design_backend": "integrated-impeccable",
-      "needs": [
-        "source"
-      ],
-      "inputs": [
-        "request",
-        "source.plan"
-      ],
-      "outputs": [
-        "project.source",
-        "task.result",
-        "task.environment"
-      ],
-      "validator": "artifacts_exist"
+      "id": "build", "module": "task", "action": "build", "source_policy": "github_first",
+      "needs": ["source"], "inputs": ["request", "source.plan"],
+      "outputs": ["project.source", "task.result", "task.environment"], "validator": "artifacts_exist"
     },
     {
-      "id": "image",
-      "module": "image",
-      "action": "ai",
-      "actions": [
-        "ai",
-        "diagram",
-        "capture"
-      ],
-      "design_backend": "integrated-impeccable",
-      "needs": [
-        "build"
-      ],
-      "inputs": [
-        "project.source",
-        "task.result"
-      ],
-      "outputs": [
-        "image.assets"
-      ],
-      "validator": "artifacts_exist",
-      "gate_after": "visual"
+      "id": "word", "module": "office", "action": "create", "format": "word",
+      "needs": ["build"], "inputs": ["request", "project.source", "task.result"],
+      "outputs": ["office.document", "office.validation"], "validator": "office_acceptance"
     },
     {
-      "id": "word",
-      "module": "office",
-      "action": "create",
-      "needs": [
-        "build",
-        "image"
-      ],
-      "inputs": [
-        "request",
-        "project.source",
-        "task.result",
-        "image.assets"
-      ],
-      "outputs": [
-        "office.document",
-        "office.validation"
-      ],
-      "validator": "office_acceptance",
-      "format": "word"
-    },
-    {
-      "id": "package",
-      "module": "package",
-      "action": "assemble",
-      "needs": [
-        "build",
-        "image",
-        "word"
-      ],
-      "inputs": [
-        "project.source",
-        "task.result",
-        "image.assets",
-        "office.document",
-        "office.validation"
-      ],
-      "outputs": [
-        "package.bundle",
-        "package.manifest"
-      ],
-      "validator": "package_acceptance"
+      "id": "package", "module": "package", "action": "assemble",
+      "needs": ["build", "word"], "inputs": ["project.source", "word::office.document"],
+      "outputs": ["package.bundle", "package.manifest"], "validator": "package_acceptance"
     }
   ]
 }
