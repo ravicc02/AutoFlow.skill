@@ -70,6 +70,8 @@ class NatureFigureIntegrationTests(unittest.TestCase):
                     f"AutoFlow {kind}",
                     "--prompt",
                     f"Create a {kind.replace('_', ' ')} from supplied evidence.",
+                    "--username", "diagram-author",
+                    "--current-time", "2026-12-03T02:29:00+08:00",
                 ],
                 capture_output=True,
                 text=True,
@@ -82,6 +84,10 @@ class NatureFigureIntegrationTests(unittest.TestCase):
             self.assertEqual(payload["provider"], "autoflow_env_upstream")
             self.assertEqual(payload["model"], env_report(ROOT)["image"]["model"])
             self.assertIn(kind.replace("_", " "), payload["prompt"])
+            self.assertEqual(payload["username"], "diagram-author")
+            self.assertEqual(payload["current_time"], "2026-12-03T02:29:00+08:00")
+            self.assertIn("username: diagram-author", payload["prompt"])
+            self.assertIn("current_time: 2026-12-03T02:29:00+08:00", payload["prompt"])
 
 
 if __name__ == "__main__":

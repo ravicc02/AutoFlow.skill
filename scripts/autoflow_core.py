@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from env_config import env_report, load_skill_env
+from image_request_context import request_time, request_username
 from skill_packages import installed_skills
 
 
@@ -51,6 +52,12 @@ MODULE_ACTIONS = {
     "office": {"create", "edit", "fill"},
     "video": {"analyze", "record", "create", "process"},
     "package": {"assemble"},
+}
+ACTION_DOC_SECTIONS = {
+    "task": {"research": "动作", "compute": "动作", "execute": "实操与取证", "build": "开发与选源"},
+    "image": {"ai": "生图规范", "capture": "网页采集", "diagram": "dsl-结构图", "chart": "数据图表"},
+    "video": dict.fromkeys(MODULE_ACTIONS["video"], "actions"),
+    "package": {"assemble": "action"},
 }
 
 
@@ -734,125 +741,53 @@ def recommend_recipe(request_text: str) -> dict[str, Any]:
     """
     text = request_text.casefold()
     signal_groups = {
-        "project": (
-            "源码",
-            "源代码",
-            "项目",
-            "系统",
-            "网站",
-            "应用",
-            "app",
-            "web",
-            "runnable",
-            "database",
-            "数据库",
-            "代码",
-            "code",
-            "脚本",
-            "script",
-            "程序",
-            "program",
-            "前端",
-            "后端",
-        ),
-        "document": (
-            "论文",
-            "实验报告",
-            "课程报告",
-            "报告",
-            "word",
-            "docx",
-            "thesis",
-            "paper",
-        ),
-        "slides": ("答辩", "ppt", "幻灯片", "演示文稿", "presentation", "slides"),
+        "project": ("源码", "源代码", "可运行项目", "可运行代码", "runnable project", "source code"),
+        "document": ("论文", "报告", "word", "docx", "thesis", "paper", "report"),
+        "slides": ("答辩", "ppt", "pptx", "幻灯片", "演示文稿", "presentation", "slides"),
         "video": ("视频", "录屏", "video", "screen recording"),
-        # 仅在用户已经选择托管时推荐配方，不从报告关键词推断实操授权。
-        "lab": ("实验报告", "lab report", "lab-report", "实验指导", "实验任务"),
+        "lab": ("实验报告", "实操报告", "lab report", "lab-report", "实验指导", "实验任务"),
     }
-    signals = {
-        group: [term for term in terms if term in text]
-        for group, terms in signal_groups.items()
-    }
-    matched = [group for group, terms in signals.items() if terms]
+    def matches_signal(term: str) -> bool:
+        if not term.isascii():
+            return term in text
+        # 中文与 PPT、Word 等格式名可连续书写；只排除英文单词内部的误匹配。
+        return bool(re.search(rf"(?<![a-z0-9_]){re.escape(term)}(?![a-z0-9_])", text))
 
-    # 实验报告中提到的系统、命令和脚本不是开发交付物。
-    lab_report_only = "lab" in matched and not any(
-        term in text for term in ("交付源码", "提交源码", "提供源码", "交付源代码", "提交源代码", "可运行项目", "runnable project")
+    signals = {group: [term for term in terms if matches_signal(term)] for group, terms in signal_groups.items()}
+    no_run = bool(re.search(r"(?:不用|不必|无需|不要|不需要|禁止|不得|不)\s*(?:实际|重新|再)?(?:运行|执行|跑|做实验)|只(?:用|使用|据|根据)已有(?:材料|日志|结果|截图)|(?:do not|don't|no need to)\s+(?:run|execute)", text))
+    operation = not no_run and bool(re.search(r"(?:运行|执行|跑一遍|复现实验|实测)\s*(?:给定|现有|已有|本次|这段|这份)?[^，。；\n]{0,10}(?:脚本|实验|命令|操作|步骤)|\b(?:run|execute)\s+(?:the|this|given|existing)\s+(?:script|experiment|commands?)\b", text))
+    no_project = bool(re.search(r"(?:无需|不要|不需要|不做|不)\s*(?:(?:交付|提交|提供|交)\s*)?(?:源码|源代码|开发|可运行项目)", text))
+    no_word = bool(re.search(r"(?:无需|不要|不需要|不做|不)\s*(?:(?:交付|提交|提供|交)\s*)?(?:word|docx|报告|论文)", text))
+    make_project = bool(re.search(r"(?:开发|实现|编写|写段|写一段|制作|构建|搭建|交付)\s*[^，。；\n]{0,18}(?:系统|网站|应用|项目|代码|程序)|\b(?:build|develop|implement)\s+(?:a|an|the)\s+.{0,20}\b(?:project|app|website|system)\b", text))
+    project = not no_project and (bool(signals["project"]) or (make_project and not (no_run or operation or signals["lab"])))
+    word, slides, video = bool(signals["document"]) and not no_word, bool(signals["slides"]), bool(signals["video"])
+    analyze_only = bool(re.search(r"(?:只|仅)\s*(?:做|需)?(?:分析|检查|查看|提取)|\b(?:only analyze|inspect existing)\b", text))
+    video_action = (
+        "process" if re.search(r"裁剪|转码|压缩|合并|\b(?:trim|transcode|compress|merge)\b", text) else
+        "record" if re.search(r"录制|录屏|\brecord\b", text) else "create"
     )
-    project_delivery = "project" in matched and not lab_report_only
 
-    if project_delivery and "document" in matched and "slides" in matched:
-        return {
-            "requested": "auto",
-            "selected": "project-report-and-slides",
-            "mode": "deterministic_recommendation",
-            "signals": signals,
-            "reason": "项目交付同时要求源码、文档报告和演示文稿，因此组合 GitHub discovery、build、image、word、ppt、package。",
-        }
-    if project_delivery and "document" in matched:
-        return {
-            "requested": "auto",
-            "selected": "project-and-report",
-            "mode": "deterministic_recommendation",
-            "signals": signals,
-            "reason": "项目交付同时要求源码和文档报告，因此组合 GitHub discovery、build、image、word、package。",
-        }
-    if project_delivery:
-        return {
-            "requested": "auto",
-            "selected": "project-delivery",
-            "mode": "deterministic_recommendation",
-            "signals": signals,
-            "reason": "请求包含可运行项目或源码交付，优先启用 GitHub-first discovery、build、evidence、package。",
-        }
-    if "document" in matched and "slides" in matched:
-        return {
-            "requested": "auto",
-            "selected": "report-and-slides",
-            "mode": "deterministic_recommendation",
-            "signals": signals,
-            "reason": "请求同时要求报告和演示文稿，复用共享 task/image 证据后并行生成 Word/PPT。",
-        }
-    if "lab" in matched:
-        return {
-            "requested": "auto",
-            "selected": "lab-report",
-            "mode": "deterministic_recommendation",
-            "signals": signals,
-            "reason": "实验报告使用托管流程。需要命令行运行结果时，即使只交 Word，也在计划审批后完整本地执行并用实际产物配图；明确不运行或只需静态图时，在审批前移除执行及对应依赖。",
-        }
-    if "slides" in matched:
-        return {
-            "requested": "auto",
-            "selected": "presentation",
-            "mode": "deterministic_recommendation",
-            "signals": signals,
-            "reason": "请求以演示文稿为主要交付物，启用 research/image/ppt 路径。",
-        }
-    if "document" in matched:
-        return {
-            "requested": "auto",
-            "selected": "document",
-            "mode": "deterministic_recommendation",
-            "signals": signals,
-            "reason": "请求以文档为主要交付物但没有具体图表证据要求，启用 research/image/word 路径。",
-        }
-    if "video" in matched:
-        return {
-            "requested": "auto",
-            "selected": "video-delivery",
-            "mode": "deterministic_recommendation",
-            "signals": signals,
-            "reason": "请求包含视频交付，启用 video 验收、VISUAL_STOP 和 package 路径。",
-        }
-    return {
-        "requested": "auto",
-        "selected": "custom",
-        "mode": "deterministic_recommendation",
-        "signals": signals,
-        "reason": "未命中明确的交付类型，保留 custom DAG 供 Agent 根据需求规划。",
-    }
+    video_selected = False
+    if project and not video and (word or not slides):
+        selected = "project-report-and-slides" if slides else "project-and-report" if word else "project-delivery"
+        reason = "以可运行项目为交付，按文档与演示文稿需求选择开发配方。"
+    elif project or (video and (word or slides or analyze_only)) or (operation and (not word or slides)):
+        selected, reason = "custom", "现有固定配方不完整匹配；由 Agent 依委托编排 custom DAG。"
+    elif word and slides:
+        selected, reason = "report-and-slides", "基于资料分别制作 Word 和 PPT，共用素材按需接入。"
+    elif word and not no_run and (signals["lab"] or operation):
+        selected, reason = "lab-report", "实操 Word：计划获批后完整本地执行、留记录并据实际产物配图。"
+    elif slides or word:
+        selected, reason = ("presentation" if slides else "document"), "只预置目标 Office 格式，按实际依赖补入素材步骤。"
+    elif video:
+        selected, reason = "video-delivery", "根据视频交付动作选择制作、录制或处理。"
+        video_selected = True
+    else:
+        selected, reason = "custom", "未命中固定交付组合，由 Agent 根据委托编排 custom DAG。"
+    result = {"requested": "auto", "selected": selected, "mode": "deterministic_recommendation", "signals": signals, "reason": reason}
+    if video_selected:
+        result["video_action"] = video_action
+    return result
 
 
 def _new_gate(required: bool, active: bool, status: str) -> dict[str, Any]:
@@ -893,6 +828,8 @@ def initialize_run(request_file: Path, output_dir: Path | None, recipe_name: str
     if recipe_name == "auto":
         recipe_selection = recommend_recipe(request_text)
         recipe = load_recipe(recipe_selection["selected"])
+        if recipe_selection.get("video_action"):
+            recipe["steps"][0]["action"] = recipe_selection["video_action"]
     else:
         recipe_selection = {
             "requested": recipe_name,
@@ -1194,6 +1131,26 @@ def validate_workflow_definition(workflow: dict[str, Any]) -> None:
     for step_id in ids:
         visit(step_id)
 
+    for step in steps:
+        upstream: set[str] = set()
+        pending = list(step.get("needs", []))
+        while pending:
+            dependency = pending.pop()
+            if dependency not in upstream:
+                upstream.add(dependency)
+                pending.extend(by_id[dependency].get("needs", []))
+        for artifact in step.get("inputs", []):
+            if artifact == "request":
+                continue
+            producer, sep, base_id = artifact.partition("::")
+            candidates = ({producer} if sep else
+                          {item["id"] for item in steps if artifact in item.get("outputs", [])})
+            matched = candidates & upstream
+            if not matched:
+                raise AutoFlowError(f"Step {step['id']} consumes {artifact} without its producer in needs")
+            if len(matched) > 1:
+                raise AutoFlowError(f"Step {step['id']} must qualify {artifact} with producer::artifact")
+
 
 def validate_work_plan(path: Path) -> None:
     if not path.is_file():
@@ -1285,28 +1242,21 @@ def validate_requirement_map(
         if not figure_id or figure_id in figure_ids:
             raise AutoFlowError(f"Planned figure {index} has a missing or duplicate id: {figure_id}")
         figure_ids.add(figure_id)
-        if figure.get("route") not in {"capture", "ai", "diagram", "chart"}:
+        route = figure.get("route")
+        if route not in MODULE_ACTIONS["image"]:
             raise AutoFlowError(f"Planned figure {figure_id} has an invalid image route")
-        # 每个 AI 图位必须显式声明 scene。若不声明，场景专项校验(如 VMware)会静默跳过，
-        # 不合规成图可绕过验收直接入稿。强制显式声明，使「漏标」本身成为阻断点。
-        if figure["route"] == "ai":
-            scene = figure.get("scene")
+        scene = figure.get("scene")
+        terminal_os = figure.get("terminal_os")
+        if route == "ai":
             if scene not in AI_FIGURE_SCENES:
-                raise AutoFlowError(
-                    f"Planned AI figure {figure_id} must declare scene in {sorted(AI_FIGURE_SCENES)} "
-                    "(e.g. 'vmware' for VMware/Linux terminal visuals); an undeclared scene skips "
-                    "scene-specific checks silently"
-                )
-            if scene == "vmware":
-                candidates = [s["id"] for s in workflow["steps"] if s.get("module") == "image"
-                              and "ai" in step_actions(s) and "image.assets" in s.get("outputs", [])]
-                step_id = figure.get("step_id", candidates[0] if len(candidates) == 1 else None)
-                if step_id not in candidates:
-                    raise AutoFlowError(f"Planned VMware figure {figure_id} must map to an image.ai step via step_id")
-        elif figure.get("scene") is not None:
-            raise AutoFlowError(
-                f"Planned figure {figure_id} declares scene but its route is not 'ai'"
-            )
+                raise AutoFlowError(f"Planned AI figure {figure_id} must declare scene in {sorted(AI_FIGURE_SCENES - {'vmware'})}")
+            if scene == "terminal" and terminal_os not in {"linux", "windows"}:
+                raise AutoFlowError(f"Planned terminal figure {figure_id} must declare terminal_os: linux or windows")
+            if scene != "terminal" and terminal_os is not None:
+                raise AutoFlowError(f"Planned figure {figure_id}: terminal_os requires scene=terminal")
+        elif scene is not None or terminal_os is not None:
+            raise AutoFlowError(f"Planned figure {figure_id} declares an AI scene but its route is not 'ai'")
+        figure_step_id(figure, workflow)
         mapped = figure.get("requirement_ids")
         if not isinstance(mapped, list) or not mapped or not set(mapped).issubset(seen):
             raise AutoFlowError(f"Planned figure {figure_id} must map to known requirement_ids")
@@ -1606,7 +1556,7 @@ def register_step_artifacts(
             candidate["id"]
             for candidate in workflow["steps"]
             if any(
-                (base_id := raw.partition("::")[2] or raw) == artifact_id
+                raw in {artifact_id, f"{step['id']}::{artifact_id}"}
                 for raw in candidate.get("inputs", [])
             )
         ]
@@ -1843,61 +1793,89 @@ def _refresh_delivery(workflow: dict[str, Any], state: dict[str, Any]) -> None:
         state["status"] = "running" if state["gates"]["plan"]["status"] == "approved" else "planning"
 
 
-def validate_vmware_batch(
-    step: dict[str, Any], requirement_map: Path, artifacts: dict[str, Path]
-) -> None:
+def figure_step_id(figure: dict[str, Any], workflow: dict[str, Any]) -> str:
+    candidates = [s["id"] for s in workflow["steps"] if s.get("module") == "image"
+                  and figure["route"] in step_actions(s)
+                  and (figure.get("scene") not in {"terminal", "vmware"} or "image.assets" in s.get("outputs", []))]
+    selected = figure.get("step_id", candidates[0] if len(candidates) == 1 else None)
+    if selected not in candidates:
+        raise AutoFlowError(f"Planned figure {figure['id']} must map to an image.{figure['route']} step via step_id")
+    return selected
+
+
+def validate_terminal_batch(workflow: dict[str, Any], step: dict[str, Any], requirement_map: Path,
+                            artifacts: dict[str, Path]) -> None:
     if step.get("module") != "image" or "ai" not in step_actions(step):
         return
-    planned = [
-        f for f in load_json(requirement_map).get("planned_figures", [])
-        if f.get("scene") == "vmware" and f.get("route") == "ai"
-        and f.get("step_id", step["id"]) == step["id"]
-    ]
-    if not planned:
-        return
+    planned = [f for f in load_json(requirement_map).get("planned_figures", [])
+               if f.get("scene") in {"terminal", "vmware"} and f.get("route") == "ai"
+               and figure_step_id(f, workflow) == step["id"]]
+    modern = [f for f in planned if f["scene"] == "terminal"]
+    legacy = [f for f in planned if f["scene"] == "vmware"]
+    if modern:
+        _validate_terminal_review(modern, artifacts, "terminal_review.json")
+    if legacy:
+        _validate_terminal_review(legacy, artifacts, "vmware_review.json", legacy=True)
+
+
+def _validate_terminal_review(planned: list[dict[str, Any]], artifacts: dict[str, Path], name: str,
+                              *, legacy: bool = False) -> None:
     root = artifacts.get("image.assets")
     if root is None or not root.is_dir():
-        raise AutoFlowError("VMware batches require an image.assets directory")
-    review_path = root / "vmware_review.json"
+        raise AutoFlowError("Terminal batches require an image.assets directory")
+    review_path = root / name
     if not review_path.is_file() or review_path.resolve().parent != root.resolve():
-        raise AutoFlowError("VMware batch is missing vmware_review.json")
+        raise AutoFlowError(f"Terminal batch is missing {name}")
     report = load_json(review_path)
     figures = report.get("figures") if isinstance(report, dict) else None
     if not isinstance(figures, dict):
-        raise AutoFlowError("vmware_review.json must contain a figures object")
-    expected = {f["id"] for f in planned}
-    if set(figures) != expected:
-        raise AutoFlowError(f"VMware figure IDs do not match the plan: {', '.join(sorted(expected ^ set(figures)))}")
+        raise AutoFlowError(f"{name} must contain a figures object")
+    expected = {f["id"]: f for f in planned}
+    if set(figures) != set(expected):
+        raise AutoFlowError(f"Terminal figure IDs do not match the plan: {', '.join(sorted(set(expected) ^ set(figures)))}")
 
     from PIL import Image
 
     used_paths = set()
     for figure_id, item in figures.items():
+        label = f"Terminal figure {figure_id}"
         if not isinstance(item, dict):
-            raise AutoFlowError(f"VMware figure {figure_id} review must be an object")
+            raise AutoFlowError(f"{label} review must be an object")
         for check in ("scene_passed", "content_passed"):
             if item.get(check) is not True:
-                raise AutoFlowError(f"VMware figure {figure_id} requires {check}=true after inspecting the final image")
+                raise AutoFlowError(f"{label} requires {check}=true after inspecting the final image")
         name = item.get("file")
         if not isinstance(name, str) or not name or Path(name).name != name:
-            raise AutoFlowError(f"VMware figure {figure_id} must name a final image directly inside image.assets")
+            raise AutoFlowError(f"{label} must name a final image directly inside image.assets")
         path = root / name
         if not path.is_file() or path.resolve().parent != root.resolve() or path.resolve() in used_paths:
-            raise AutoFlowError(f"VMware figure {figure_id} must use a distinct final image inside image.assets")
+            raise AutoFlowError(f"{label} must use a distinct final image inside image.assets")
         used_paths.add(path.resolve())
         if hash_path(path) != item.get("sha256"):
-            raise AutoFlowError(f"VMware figure {figure_id} hash does not match the reviewed file")
+            raise AutoFlowError(f"{label} hash does not match the reviewed file")
         try:
             with Image.open(path) as image:
                 width, height = image.size
                 image.verify()
         except (OSError, ValueError, SyntaxError) as exc:
-            raise AutoFlowError(f"VMware figure {figure_id} is not a readable image: {exc}") from exc
+            raise AutoFlowError(f"{label} is not a readable image: {exc}") from exc
+        figure = expected[figure_id]
+        if not legacy:
+            try:
+                username = request_username(item.get("username"), terminal=True)
+                if not item.get("current_time"):
+                    raise ValueError("current_time is required")
+                request_time(item["current_time"])
+                if not str(item.get("prompt") or "").strip():
+                    raise ValueError("a recorded terminal prompt is required")
+            except ValueError as exc:
+                raise AutoFlowError(f"Terminal figure {figure_id}: {exc}") from exc
+            if not figure.get("static_demo") and username.casefold() == DEFAULT_PROMPT_USERNAME:
+                raise AutoFlowError(f"Terminal figure {figure_id} must not use a placeholder username")
+            continue
+        # 仅为旧计划保留其 Bash 提示符及画幅契约；新计划按实际终端和参考图判断。
         if abs(width * 9 - height * 16) > 8:
             raise AutoFlowError(f"VMware figure {figure_id} must be 16:9, got {width}x{height}")
-        # 构图比例、留白、间距是否合格属语义判断（依赖本任务参考图与需求），由 Agent 依 R6 负责，
-        # 脚本不套用上一份实验的固定百分比。这里不因数值偏差阻断；终端度量可作为审阅材料记录。
-        figure = next(f for f in planned if f["id"] == figure_id)
         identity = figure.get("terminal_identity")
         static_demo = bool(figure.get("static_demo"))
         prompt = str(item.get("prompt", "")).strip()
@@ -2013,7 +1991,7 @@ def transition_step(
         if step.get("validator") == "package_acceptance":
             validate_package_acceptance(artifacts, paths["submit"])
         validate_unpacked_final_locations(workflow, step, artifacts, paths["submit"])
-        validate_vmware_batch(step, paths["requirement_map"], artifacts)
+        validate_terminal_batch(workflow, step, paths["requirement_map"], artifacts)
         register_step_artifacts(workflow, manifest, step, artifacts)
     elif artifacts:
         raise AutoFlowError("--artifact may only be used when completing a step")
@@ -2448,10 +2426,15 @@ def route_for_workflow(
     else:
         selected = workflow.get("steps", [])
 
-    office = (workflow.get("capabilities") or {}).get("office") or detect_office_backend()
-    video = (workflow.get("capabilities") or {}).get("video") or detect_video_backend()
-    image = (workflow.get("capabilities") or {}).get("image") or detect_image_backend()
-    impeccable = (workflow.get("capabilities") or {}).get("impeccable") or detect_impeccable_backend()
+    capabilities = workflow.get("capabilities") or {}
+    required = {step["module"] for step in selected}
+    office = (capabilities.get("office") or detect_office_backend()) if "office" in required else {}
+    video = (capabilities.get("video") or detect_video_backend()) if "video" in required else {}
+    image_actions = [action for step in selected if step["module"] == "image" for action in step_actions(step)]
+    image = (capabilities.get("image") or detect_image_backend(image_actions)) if image_actions else {}
+    needs_design = any(step.get("design_backend") == "integrated-impeccable" for step in selected)
+    impeccable = (capabilities.get("impeccable") or detect_impeccable_backend()) if needs_design else {}
+    resolved_capabilities = {"office": office, "video": video, "image": image, "impeccable": impeccable}
     routed_steps: list[dict[str, Any]] = []
     for step in selected:
         if step.get("module") == "office" and step.get("format") == "word":
@@ -2491,10 +2474,7 @@ def route_for_workflow(
             for action in step_actions(step):
                 image_action = (image.get("actions") or {}).get(action, {})
                 capability_files.extend(image_action.get("files", []))
-        routed_capabilities = {
-            name: (workflow.get("capabilities") or {}).get(name, {})
-            for name in capability_names
-        }
+        routed_capabilities = {name: resolved_capabilities[name] for name in capability_names}
         if step.get("module") == "image":
             routed_capabilities["image"] = image_capabilities_for_step(image, step)
         module_file = (
@@ -2506,6 +2486,12 @@ def route_for_workflow(
             [str((root / "modules" / "office.md").resolve()), str(module_file)]
             if step.get("module") == "office" else [str(module_file)]
         )
+        action_docs = {}
+        for action in step_actions(step):
+            anchor = ACTION_DOC_SECTIONS.get(step["module"], {}).get(action)
+            if step["module"] == "task" and action == "research" and step.get("source_policy") == "github_first":
+                anchor = ACTION_DOC_SECTIONS["task"]["build"]
+            action_docs[action] = str(module_file) + (f"#{anchor}" if anchor else "")
         routed_steps.append(
             {
                 "id": step["id"],
@@ -2515,6 +2501,7 @@ def route_for_workflow(
                 "status": status,
                 "module_file": str(module_file),
                 "module_files": module_files,
+                "action_docs": action_docs,
                 "skill_names": names,
                 "skill_files": [
                     impeccable.get("skill_file", "")

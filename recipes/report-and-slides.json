@@ -1,67 +1,21 @@
 {
   "name": "report-and-slides",
-  "description": "从现有材料制作共享配图、报告与演示文稿，再组装交付。",
+  "description": "用已有材料分别制作 Word 与 PPT，审阅成稿后组装交付；按需接入共享素材。",
   "steps": [
     {
-      "id": "image",
-      "module": "image",
-      "action": "ai",
-      "actions": [
-        "ai",
-        "diagram"
-      ],
-      "needs": [],
-      "inputs": ["request"],
-      "outputs": [
-        "image.assets"
-      ],
-      "validator": "artifacts_exist",
-      "gate_after": "visual"
+      "id": "word", "module": "office", "action": "create", "format": "word",
+      "needs": [], "inputs": ["request"],
+      "outputs": ["office.document", "office.validation"], "validator": "office_acceptance"
     },
     {
-      "id": "word",
-      "module": "office",
-      "action": "create",
-      "needs": ["image"],
-      "inputs": ["request", "image.assets"],
-      "outputs": [
-        "office.document",
-        "office.validation"
-      ],
-      "validator": "office_acceptance",
-      "format": "word"
+      "id": "ppt", "module": "office", "action": "create", "format": "ppt",
+      "needs": [], "inputs": ["request"],
+      "outputs": ["office.document", "office.validation"], "validator": "office_acceptance", "gate_after": "visual"
     },
     {
-      "id": "ppt",
-      "module": "office",
-      "action": "create",
-      "needs": ["image"],
-      "inputs": ["request", "image.assets"],
-      "outputs": [
-        "office.document",
-        "office.validation"
-      ],
-      "validator": "office_acceptance",
-      "gate_after": "visual",
-      "format": "ppt"
-    },
-    {
-      "id": "package",
-      "module": "package",
-      "action": "assemble",
-      "needs": [
-        "word",
-        "ppt"
-      ],
-      "inputs": [
-        "word::office.document",
-        "ppt::office.document"
-      ],
-      "outputs": [
-        "package.bundle",
-        "package.manifest"
-      ],
-      "validator": "package_acceptance"
+      "id": "package", "module": "package", "action": "assemble",
+      "needs": ["word", "ppt"], "inputs": ["word::office.document", "ppt::office.document"],
+      "outputs": ["package.bundle", "package.manifest"], "validator": "package_acceptance"
     }
   ]
 }

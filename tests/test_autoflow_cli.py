@@ -106,7 +106,7 @@ class AutoFlowCliTests(unittest.TestCase):
 R1 要求文档真实生成并通过验证，证据对应 office.document 与 office.validation，计划文件负责解释验收标准和产出位置。
 
 ## 工作流
-使用 document recipe。可选调研和图片步骤按需求跳过，Office 步骤负责创建与验证，所有依赖和输出以 workflow.json 为准。
+使用 document recipe。默认只由 Office 创建与验证，所有依赖和输出以 workflow.json 为准。
 
 ## 产物
 最终产物是 Office 文档及其验证报告；路径在执行后登记，计划阶段先声明类型、用途和验收条件。
@@ -246,31 +246,29 @@ R1 要求文档真实生成并通过验证，证据对应 office.document 与 of
             )
             self.assertEqual(initialized.returncode, 0, initialized.stderr)
             make_routing_capabilities_available(run)
-            routed = subprocess.run(
-                [sys.executable, str(CLI), "route", "--workflow", str(workflow_file(run)), "--step", "build", "--json"],
-                text=True,
-                capture_output=True,
-                check=False,
-            )
+            path = workflow_file(run)
+            command = [sys.executable, str(CLI), "route", "--workflow", str(path), "--step", "build", "--json"]
+            routed = subprocess.run(command, text=True, capture_output=True, check=False)
             self.assertEqual(routed.returncode, 0, routed.stderr)
             payload = json.loads(routed.stdout)
             self.assertEqual(payload["step"]["id"], "build")
             self.assertEqual(payload["mode"], "compact")
-            self.assertIn("impeccable", payload["skill_names"])
-            self.assertNotIn("requesting-code-review", payload["skill_names"])
-            self.assertNotIn("code-review-and-quality", payload["skill_names"])
-            self.assertTrue(all(Path(path).is_file() for path in payload["skill_files"]))
-            full = subprocess.run(
-                [sys.executable, str(CLI), "route", "--workflow", str(workflow_file(run)), "--step", "build", "--json", "--full"],
-                text=True,
-                capture_output=True,
-                check=False,
-            )
+            self.assertEqual(payload["skill_names"], [])
+            self.assertEqual(payload["skill_files"], [])
+
+            # 设计能力只在计划显式声明时加入开发链路。
+            workflow = json.loads(path.read_text(encoding="utf-8"))
+            build = next(step for step in workflow["steps"] if step["id"] == "build")
+            build["design_backend"] = "integrated-impeccable"
+            path.write_text(json.dumps(workflow), encoding="utf-8")
+            full = subprocess.run([*command, "--full"], text=True, capture_output=True, check=False)
             self.assertEqual(full.returncode, 0, full.stderr)
             full_payload = json.loads(full.stdout)
             self.assertEqual(full_payload["mode"], "full")
-            self.assertIn("impeccable", full_payload["skill_names"])
-            self.assertNotIn("requesting-code-review", full_payload["skill_names"])
+            self.assertEqual(full_payload["skill_names"], ["impeccable"])
+            skill_file = ROOT / "integrations" / "impeccable" / "SKILL.md"
+            self.assertEqual(full_payload["skill_files"], [str(skill_file)])
+            self.assertTrue(skill_file.is_file())
 
     def test_ppt_route_returns_integrated_local_capability_files(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -324,7 +322,7 @@ R1 要求文档真实生成并通过验证，证据对应 office.document 与 of
             workflow = json.loads(workflow_file(run).read_text(encoding="utf-8"))
             self.assertEqual(workflow["recipe"], "project-report-and-slides")
             self.assertEqual(workflow["recipe_selection"]["selected"], "project-report-and-slides")
-            self.assertEqual([step["id"] for step in workflow["steps"]], ["source", "build", "image", "word", "ppt", "package"])
+            self.assertEqual([step["id"] for step in workflow["steps"]], ["source", "build", "word", "ppt", "package"])
 
     def test_student_management_delivery_smoke_keeps_plan_stop_and_routes_every_step(self):
         with tempfile.TemporaryDirectory() as temp:

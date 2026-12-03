@@ -1,51 +1,17 @@
 {
   "name": "presentation",
-  "description": "Prepare optional research and visuals, then create and visually review a presentation.",
+  "description": "生成和验收托管 PPT，并审阅成稿。仅在确实要消费上游结果时，给 PPT 增加对应的 needs 和 inputs。",
   "steps": [
-    {
-      "id": "task",
-      "module": "task",
-      "action": "research",
-      "needs": [],
-      "inputs": [
-        "request"
-      ],
-      "outputs": [
-        "task.result"
-      ],
-      "validator": "artifacts_exist",
-      "optional": true
-    },
-    {
-      "id": "image",
-      "module": "image",
-      "action": "diagram",
-      "needs": [],
-      "inputs": [
-        "request"
-      ],
-      "outputs": [
-        "image.assets"
-      ],
-      "validator": "artifacts_exist",
-      "gate_after": "visual",
-      "optional": true
-    },
     {
       "id": "ppt",
       "module": "office",
       "action": "create",
+      "format": "ppt",
       "needs": [],
-      "inputs": [
-        "request"
-      ],
-      "outputs": [
-        "office.document",
-        "office.validation"
-      ],
+      "inputs": ["request"],
+      "outputs": ["office.document", "office.validation"],
       "validator": "office_acceptance",
-      "gate_after": "visual",
-      "format": "ppt"
+      "gate_after": "visual"
     }
   ]
 }

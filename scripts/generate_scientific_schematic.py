@@ -8,6 +8,8 @@ import json
 import time
 from pathlib import Path
 
+from image_request_context import context_prompt, request_time, request_username
+
 
 SIZE_BY_ASPECT = {
     "16:9": "2048x1152",
@@ -77,6 +79,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--style")
     parser.add_argument("--raw", action="store_true")
     parser.add_argument("--reference-image", help="Optional local reference image for img2img.")
+    parser.add_argument("--username", help="可传给图像上游的用户名，无需呈现身份时默认 anonymous。")
+    parser.add_argument("--current-time", help="本次出图时间（带时区的 ISO 8601 日期时间）。")
     parser.add_argument("--output-dir", default="scientific_schematic")
     parser.add_argument("--basename")
     parser.add_argument("--aspect-ratio", help="Optional aspect ratio preset; otherwise request the default 1K square size.")
@@ -94,13 +98,20 @@ def main() -> int:
     size = args.size or (SIZE_BY_ASPECT.get(args.aspect_ratio) if args.aspect_ratio else "1024x1024")
     if not size:
         raise SystemExit("Unknown aspect ratio; pass --size explicitly.")
+    try:
+        username = request_username(args.username)
+        current_time = request_time(args.current_time)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
     basename = args.basename or time.strftime("scientific_schematic_%Y%m%d_%H%M%S")
     payload = {
         "provider": "autoflow_env_upstream",
         "model": image_model(),
-        "prompt": prompt,
+        "prompt": context_prompt(prompt, username, current_time),
         "size": size,
         "reference_image": args.reference_image,
+        "username": username,
+        "current_time": current_time,
     }
     if args.dry_run:
         print(json.dumps(payload, indent=2, ensure_ascii=False))
@@ -115,6 +126,8 @@ def main() -> int:
         timeout=args.timeout,
         ref_image=args.reference_image,
         model=payload["model"],
+        username=username,
+        current_time=current_time,
     )
     if not result:
         raise SystemExit(

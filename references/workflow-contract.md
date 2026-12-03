@@ -1,6 +1,6 @@
 # AutoFlow workflow contract
 
-This contract applies to managed mode only. Direct mode follows `references/execution-modes.md`, resolves one module with `direct-route`, and creates none of the run layout or state files below.
+本契约只适用于托管模式。[直连](../SKILL.md#直连执行)不创建下列状态文件。
 
 ## Run layout
 
@@ -64,7 +64,7 @@ local anti-pattern detection to the bundled Impeccable adapter. A selector is
 a capability requirement, not permission to silently substitute another
 external tool.
 
-`needs` controls execution order. `inputs` and `outputs` are artifact IDs. `request` is the only built-in input. Output IDs must be unique across the workflow. When two steps produce the same artifact ID (two office steps both emit `office.document`), an input may disambiguate with `producer::artifact` — for example `word::office.document` — and the CLI accepts the same `producer::artifact=PATH` form when completing a step. The producer must be the step that actually declared that output.
+`needs` 控制顺序；`inputs` 和 `outputs` 声明产物 ID。`request` 是唯一内置输入，其他输入的生产者必须在 `needs` 的传递依赖内。同一工作流允许多个 Office 步骤声明相同的 `office.document` 或 `office.validation`；有多个上游匹配时，用 `producer::artifact` 消歧（例如 `word::office.document`）。其他输出 ID 不得重复。
 
 When `init --recipe auto` is used, `workflow.json.recipe_selection` records the
 selected recipe, matched request signals, selection mode, and reason. This is a
@@ -110,9 +110,7 @@ Complete a step with one `--artifact ID=PATH` for every declared output. AutoFlo
 
 ## Agent-led execution
 
-Normal execution uses compact routing. Route returns the module file plus the
-declared capability adapter paths only; it never loads a methodology overlay
-or every available Skill. Run independent ready deterministic backends
+`route` 和 `direct-route` 返回 `module_files`、每个已声明动作的 `action_docs`（可含章节锚点）及所需能力文件，不加载无关 Skill。Run independent ready deterministic backends
 concurrently when they do not share output paths; separate office steps (e.g.
 a word report and a ppt deck) are the primary example.
 

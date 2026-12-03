@@ -1,6 +1,6 @@
 {
   "name": "video-delivery",
-  "description": "Analyze, record, create, or process a verified video, review the visual result, and package the declared media.",
+  "description": "制作、验收、审阅并打包视频；录制或处理时替换 video 动作，不额外制作影片。",
   "steps": [
     {
       "id": "video",

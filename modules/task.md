@@ -1,8 +1,8 @@
-# Task module
+# 任务模块
 
-Use this module for work that creates the factual or executable foundation consumed by later modules.
+创建可运行的项目或后续模块需要的事实与证据。
 
-## Actions
+## 动作
 
 - `research`: gather and verify source material. For runnable project requests, this becomes GitHub source discovery.
 - `build`: clone and adapt a selected project, or implement from scratch after a documented no-candidate result.
@@ -18,18 +18,16 @@ re-plan after backend changes. Read the
 exact paths returned by the CLI; independent or cross-model review is not part
 of the default route.
 
-## Requirement-driven task selection
+## 实操与取证
 
-需要命令行运行结果的任务走 `task.execute`，包括最终只交 Word 的实操报告。纯静态示意、只编辑已有图或用户明确要求不运行时不触发。只有用户另行要求可运行项目交付才走 `task.build`；不要为了取材触发 GitHub 选源。
+用户委托本次操作、验证或复现正常运行结果时，走 `task.execute`。仅据已有材料、只做静态示意或只改图片时，不新建执行步骤。只有用户委托交付可运行项目时才走[开发](#开发与选源)。
 
-### 本地完整执行与配图取材
+1. `PLAN_STOP` 前列出获授权的工作目录、目标环境、完整步骤、验收命令、预期产物和图位；此时只做只读探查。批准后按[环境契约](../references/environment-contract.md)在隔离目录从准备到验证完整执行，不用最小样例或预期结果替代。先审阅命令和依赖，不执行未经审查的外部代码，不触碰生产、未经授权的账号或系统。
+2. 留下**实操记录**：实际平台、会话用户名、主机名（如适用）、提示符、带时区的操作时间、按顺序执行的命令、退出码、stdout/stderr、产物路径和验收结果。按用户要求在获授权环境中真实设置主机名，再验证；不改写 `hostname`、`uname`、日志或实际平台。中间文件与日志放在 `.autoflow/intermediate/artifacts/<step-id>/`，登记 `task.run_artifacts`；`task.result` 记录结构化摘要和图位到文件或日志段的映射。
+3. 用户要求某环境实测或原始截图时，复用匹配原图或在该获授权环境直接采集；缺必需环境或证据时阻塞相关项。不把界面风格当实测平台，例如只要 VMware 风格时不要求启动 VMware，明确要求 VMware 原始取证时则必须按要求核验实际环境。真网页状态交给[网页采集](image.md#网页采集)。
+4. 必需结果验证通过才完成步骤。失败留日志、先排查；仍不可完成就按状态记失败或阻塞。需要终端或应用配图时，将图位对应的**脱敏**片段交给[生图规范](image.md#生图规范)：只传允许出域的用户名、日志与素材，原始记录保留本地。仅修配图不重跑仍有效的操作。
 
-1. `PLAN_STOP` 前列出工作目录、兼容本地环境、完整运行步骤、验收命令、预期产物及其图位。只做只读环境探查；批准后才运行。按[环境契约](../references/environment-contract.md)准备运行环境。仅要求 VMware 风格可用兼容的本地环境；明确要求真实 VMware 则验证获授权的来宾，缺失时标记阻塞，不以其他平台的运行环境替代。运行前按任务确定账号和主机名，执行时记录 `hostname`、`id`、环境类型与实际提示符，供图文共用。
-2. 使用授权且可安全执行的输入，在隔离的运行目录按计划从准备、配置、执行到结果验证跑完整套，不以最小样例或预期输出代替。先审阅命令及依赖，不执行未经审查的外部代码，不触碰生产、真实账号或未经授权的系统。
-3. 将实际文件、退出码和 stdout/stderr 日志保存在 `.autoflow/intermediate/artifacts/<step-id>/` 的非空目录，登记为 `task.run_artifacts`；另写 `task.result` JSON，记录实际环境、按顺序执行的命令与退出码、产物和日志的相对路径、验证结果及图位到对应产物的映射。命令没有文件输出时保留真实输出日志作为产物。发布到图像模型前遮盖凭据、敏感信息和不必要的个人数据，原始记录保留本地。
-4. 全部必需结果验证后才完成执行步骤。失败先修复，并保留日志；无法完成则标记失败或阻塞。若用户接受缩小交付范围，按托管修订重定图位及验收项，不伪造成功结果。只交 Word 时运行产物留作内部证据，不自动加入 `submit/`。
-
-## GitHub-first project flow
+## 开发与选源
 
 Create the separate `task.research` and `task.build` pair only for
 **development-shaped** requests: code, websites, applications, systems,

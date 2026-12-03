@@ -1,131 +1,31 @@
 {
   "name": "project-report-and-slides",
-  "description": "Search GitHub, adapt or build a runnable project, capture evidence, create a Word report and defense presentation, and package the declared outputs.",
+  "description": "选源、实现并验证可运行项目，分别制作 Word 和 PPT，审阅成稿后组装三类成果；按需接入共享配图。",
   "steps": [
     {
-      "id": "source",
-      "module": "task",
-      "action": "research",
-      "source_policy": "github_first",
-      "needs": [],
-      "inputs": [
-        "request"
-      ],
-      "outputs": [
-        "source.plan"
-      ],
-      "validator": "source_plan",
-      "gate_after": "source"
+      "id": "source", "module": "task", "action": "research", "source_policy": "github_first",
+      "needs": [], "inputs": ["request"], "outputs": ["source.plan"],
+      "validator": "source_plan", "gate_after": "source"
     },
     {
-      "id": "build",
-      "module": "task",
-      "action": "build",
-      "source_policy": "github_first",
-      "design_backend": "integrated-impeccable",
-      "needs": [
-        "source"
-      ],
-      "inputs": [
-        "request",
-        "source.plan"
-      ],
-      "outputs": [
-        "project.source",
-        "task.result",
-        "task.environment"
-      ],
-      "validator": "artifacts_exist"
+      "id": "build", "module": "task", "action": "build", "source_policy": "github_first",
+      "needs": ["source"], "inputs": ["request", "source.plan"],
+      "outputs": ["project.source", "task.result", "task.environment"], "validator": "artifacts_exist"
     },
     {
-      "id": "image",
-      "module": "image",
-      "action": "ai",
-      "actions": [
-        "ai",
-        "diagram",
-        "capture"
-      ],
-      "design_backend": "integrated-impeccable",
-      "needs": [
-        "build"
-      ],
-      "inputs": [
-        "project.source",
-        "task.result"
-      ],
-      "outputs": [
-        "image.assets"
-      ],
-      "validator": "artifacts_exist",
-      "gate_after": "visual"
+      "id": "word", "module": "office", "action": "create", "format": "word",
+      "needs": ["build"], "inputs": ["request", "project.source", "task.result"],
+      "outputs": ["office.document", "office.validation"], "validator": "office_acceptance"
     },
     {
-      "id": "word",
-      "module": "office",
-      "action": "create",
-      "needs": [
-        "build",
-        "image"
-      ],
-      "inputs": [
-        "request",
-        "project.source",
-        "task.result",
-        "image.assets"
-      ],
-      "outputs": [
-        "office.document",
-        "office.validation"
-      ],
-      "validator": "office_acceptance",
-      "format": "word"
+      "id": "ppt", "module": "office", "action": "create", "format": "ppt",
+      "needs": ["build"], "inputs": ["request", "project.source", "task.result"],
+      "outputs": ["office.document", "office.validation"], "validator": "office_acceptance", "gate_after": "visual"
     },
     {
-      "id": "ppt",
-      "module": "office",
-      "action": "create",
-      "needs": [
-        "build",
-        "image"
-      ],
-      "inputs": [
-        "request",
-        "project.source",
-        "task.result",
-        "image.assets"
-      ],
-      "outputs": [
-        "office.document",
-        "office.validation"
-      ],
-      "validator": "office_acceptance",
-      "gate_after": "visual",
-      "format": "ppt"
-    },
-    {
-      "id": "package",
-      "module": "package",
-      "action": "assemble",
-      "needs": [
-        "build",
-        "image",
-        "word",
-        "ppt"
-      ],
-      "inputs": [
-        "project.source",
-        "task.result",
-        "image.assets",
-        "word::office.document",
-        "word::office.validation",
-        "ppt::office.document"
-      ],
-      "outputs": [
-        "package.bundle",
-        "package.manifest"
-      ],
-      "validator": "package_acceptance"
+      "id": "package", "module": "package", "action": "assemble",
+      "needs": ["build", "word", "ppt"], "inputs": ["project.source", "word::office.document", "ppt::office.document"],
+      "outputs": ["package.bundle", "package.manifest"], "validator": "package_acceptance"
     }
   ]
 }

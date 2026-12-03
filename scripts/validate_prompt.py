@@ -31,6 +31,7 @@ from typing import Optional, List, Dict
 import requests
 
 from env_config import load_skill_env
+from image_request_context import LINUX_TERMINAL_RESOLUTION, TERMINAL_BASES, resolve_request_context, terminal_reference
 from image_size import SIZE_MATRIX, resolve_batch_size
 
 if hasattr(sys.stdout, "reconfigure"):
@@ -212,28 +213,19 @@ def validate_structure(config: dict, config_dir: Path) -> dict:
                     })
                     all_pass = False
 
-            # reference_image is optional, but if present, must be a valid path
-            if "reference_image" in img and img["reference_image"]:
-                ref_path = Path(img["reference_image"])
-                if not ref_path.is_absolute():
-                    ref_path = config_dir / ref_path
-                if not ref_path.exists():
-                    checks.append({
-                        "rule": f"Layer 0 — reference_image not found: {prefix}",
-                        "result": "fail",
-                        "issue": f"reference_image '{img['reference_image']}' does not exist on disk (resolved to {ref_path})",
-                        "fix_suggestion": "Verify the reference_image path is correct, or remove the field for txt2img mode",
-                        "affected_field": f"{prefix}.reference_image"
-                    })
-                    all_pass = False
-                else:
-                    checks.append({
-                        "rule": f"Layer 0 — reference_image valid: {prefix}",
-                        "result": "pass",
-                        "issue": f"reference_image found: {ref_path.name}",
-                        "fix_suggestion": "",
-                        "affected_field": ""
-                    })
+            ref_path = None
+            try:
+                platform, ref_path = terminal_reference(img, config_dir)
+                resolve_request_context(config, img, terminal=bool(platform))
+            except ValueError as exc:
+                field = next((key for key in ("reference_image", "terminal_os", "username", "clock_time", "current_time", "scene_anchor")
+                              if key in str(exc)), "prompt")
+                checks.append({
+                    "rule": f"Layer 0 — invalid image input: {prefix}",
+                    "result": "fail", "issue": str(exc), "fix_suggestion": "核对图片素材和跟随参数。",
+                    "affected_field": field if field in {"current_time", "scene_anchor"} else f"{prefix}.{field}",
+                })
+                all_pass = False
 
             # mode values
             if "mode" in img and img["mode"] not in ("screenshot_strict", "diagram_strict", "generic"):
@@ -271,9 +263,9 @@ def validate_structure(config: dict, config_dir: Path) -> dict:
             if "resolution" in img:
                 requested = img["resolution"]
                 if str(requested).strip().lower() == "auto":
-                    requested = config.get("resolution", "4K")
-                raw_reference = img.get("reference_image")
-                ref_path = (config_dir / raw_reference).resolve() if raw_reference else None
+                    batch_size = config.get("resolution", "4K")
+                    edit_size = LINUX_TERMINAL_RESOLUTION if ref_path == TERMINAL_BASES["linux"] else batch_size
+                    requested = config.get("edit_resolution", edit_size) if ref_path else batch_size
                 try:
                     resolved, _ = resolve_batch_size(
                         requested,

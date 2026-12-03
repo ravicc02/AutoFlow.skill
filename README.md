@@ -7,7 +7,7 @@
 面向 Agent 的通用任务引擎。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![CI](https://github.com/qiuy-collab/AutoFlow.skill/actions/workflows/ci.yml/badge.svg)](https://github.com/qiuy-collab/AutoFlow.skill/actions)
+[![CI](https://github.com/ravicc02/AutoFlow.skill/actions/workflows/ci.yml/badge.svg)](https://github.com/ravicc02/AutoFlow.skill/actions)
 
 **简体中文 · [English](README.en.md)**
 
@@ -18,12 +18,12 @@
 复制下面一段发给你的 Agent：
 
 ```text
-从 https://github.com/qiuy-collab/AutoFlow.skill 克隆仓库，把完整的 autoflow Skill 目录安装到本地所有 Agent 的 skills 库中（如 ~/.claude/skills/、~/.codex/skills/ 等）。
+从 https://github.com/ravicc02/AutoFlow.skill 克隆仓库，把完整的 autoflow Skill 目录安装到本地所有 Agent 的 skills 库中（如 ~/.claude/skills/、~/.codex/skills/ 等）。
 
 安装后阅读 references/init.md 初始化环境，然后运行 env-check 确认可用。
 ```
 
-安装完成后，任务规模决定执行模式：单模块、无依赖的小交付走 direct；涉及来源选择、相互依赖、文档、打包或可恢复状态的交付走 managed。
+按 [AutoFlow 入口](SKILL.md)判断：实操先执行、留记录；开发要交付可运行项目。独立的小任务可直连；有依赖、验收或审批的任务走托管。
 
 ## 本地设置
 
@@ -59,13 +59,7 @@ python scripts/capture_frontend_screenshots.py --config <capture-plan.json> --ou
 
 ### AI 生图
 
-应用、终端与 IDE 配图默认走 `image.ai`。需要展示命令行运行结果时，先在兼容的本地环境跑完整流程并保留实际产物，再按结果制图。VMware、Linux 终端和来宾系统按[虚拟机生图 SOP](modules/image/vmware.md)处理，不查找或启动 VMware；指定的匹配原图直接复用。
-
-非开发类 Word 实操报告走托管流程，保留首次 Word 验收、配图审批、打包和交付审批；交付时只复用同一文件的验收结果，不重复做 Word 结构或 PDF 检查。
-
-#### 桌面配图一致性
-
-VMware 首图默认纯文生图：生成完整桌面，排入真实运行输出后才算成图。组内沿用同一桌面构图，默认做完一批再送 `VISUAL_STOP`；只有计划中明确需要选择风格时才单审可入稿首图。详见[一致性与恢复](modules/image.md#一致性与恢复)。
+应用、终端与 IDE 配图默认走 [`image.ai`](modules/image.md#生图规范)，以实际记录为运行结果的依据。[Windows 与 Linux 终端图](modules/image.md#终端配图)复用固定底图；VMware 只是 Linux 默认画面风格。每次生图携带用户名与带时区的出图时间。
 
 ```bash
 python scripts/generate_images.py --config <prompt-config.json>
@@ -116,12 +110,7 @@ python integrations/nature-figure/scripts/plot_templates.py <template> ...
 
 ### Word 模板填写
 
-Reading the report template, filling each section with real project evidence, validating via officecli, and rendering page by page.
-
-```bash
-python scripts/office_engine.py --action fill --format word ...
-python scripts/validate_office.py <file>.docx
-```
+按 [Word 模块](modules/office/word.md)填写模板、核对证据，并做结构校验和逐页审阅。
 
 | Page 1 | Page 2 |
 |:---:|:---:|
@@ -139,20 +128,7 @@ Creating a graduation thesis from scratch with abstract, chapters, and results, 
 
 ## 链路总览
 
-```mermaid
-flowchart LR
-    R[用户请求] --> Q{单模块、低风险、无依赖?}
-    Q -->|是| D[direct: 初始化工作区与 submit/]
-    D --> DA[执行并校验最小交付]
-    Q -->|否| M[managed: 初始化 DAG]
-    M --> P[PLAN STOP]
-    P --> T[task / GitHub 来源]
-    T --> S[SOURCE STOP]
-    S --> I[image / office / video]
-    I --> V[VISUAL STOP]
-    V --> K[package 与验收]
-    K --> L[DELIVERY STOP]
-```
+见 [配方与模块路由表](SKILL.md#逐条路由)。托管必经计划审批与交付签收；选源、视觉审批和打包只在相应链路启用。
 
 ## 五个模块速查
 
@@ -171,7 +147,7 @@ AutoFlow 默认内置以下四个插件，用户可自行添加更多：
 | 插件 | 用途 |
 | --- | --- |
 | `officecli` | Office 文档的结构化编辑、OpenXML 校验和 HTML 渲染。 |
-| `minimax-docx` | 复杂 Word 报告/论文创建与填充后端；由 Agent 按任务选择，仍由 `officecli` 校验和渲染。 |
+| `minimax-docx` | `auto` 下优先选择可用的 Minimax Word 作者后端；公共校验和渲染仍用 `officecli`。 |
 | `impeccable` | 前端设计语言与离线质量检测适配。 |
 | `nature-figure` | 具有数据来源和质量记录的出版级图表模板。 |
 
@@ -197,4 +173,4 @@ python -m unittest discover -s tests
 
 ## License
 
-[MIT](LICENSE) © [qiuy-collab](https://github.com/qiuy-collab)
+[MIT](LICENSE) © qiuy-collab

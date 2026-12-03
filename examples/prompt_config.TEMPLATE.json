@@ -1,108 +1,52 @@
 {
-  "_comment": "=== prompt_config.json TEMPLATE v2.0 === Read this entire file before filling. Keep all fields. Replace values inside <...> placeholders. Delete _comment fields in the final output.",
-  "task_name": "<project_task_identifier>",
-  "total_count": 0,
+  "_comment": "只包含 image.ai 条目；按实际图位填写。终端图选 terminal_os，已有参考图可填 reference_image。",
+  "task_name": "my_image_batch",
+  "total_count": 1,
   "resolution": "4K",
   "aspect_ratio": "auto",
-  "_resolution_comment": "Batch defaults to 4K + auto. See references/image-routing-taxonomy.md#ai-image-size-matrix for all 24 tier/ratio sizes; explicit legacy WIDTHxHEIGHT is also accepted.",
-  "output_dir": "./autoflow/.autoflow/intermediate/generated_images",
-  "_output_dir_comment": "Relative to the workspace; generated assets stay in the run's intermediate directory.",
+  "_resolution_comment": "常规批次默认 4K + auto；尺寸和终端例外见 modules/image.md#ai-image-size-matrix。",
+  "current_time": null,
+  "_time_comment": "null 由脚本在批次开始取带时区的 ISO 8601 时间；已记录的画面时间另填 images[].clock_time。",
+  "output_dir": ".autoflow/intermediate/generated_images",
   "max_workers": 4,
-  "_max_workers_comment": "Max concurrent API calls. Default 4, max 8. Single upstream only.",
-  "max_retries": 3,
-  "_max_retries_comment": "Retries per image on transient failure.",
+  "max_retries": 2,
   "retry_delay": 2,
-  "_retry_delay_comment": "Seconds between retries.",
   "timeout": 180,
-  "_timeout_comment": "API timeout in seconds per image generation call.",
-  "global_prompt": "<unified environment description for all images: OS, theme, font, layout, style — do NOT describe individual image content here>",
-  "_global_prompt_comment": "The global_prompt defines the SHARED visual environment. Individual image.prompt fields add per-image content on top of this. They must be semantically compatible.",
-  "global_constraints": {
-    "_comment": "Structured environment constraints. Each image.prompt must not violate these.",
-    "asset_type": "screenshot",
-    "environment": "<e.g. Windows Server / Ubuntu Desktop / macOS>",
-    "ui_language": "<English / Chinese>",
-    "theme": "<dark / light>",
-    "style": "realistic desktop screenshot",
-    "forbidden_style": ["poster", "diagram", "annotation", "callout"]
-  },
-  "scene_anchor": {
-    "_comment": "Scene anchor for cross-image consistency. All images in the same consistency_group must share these values.",
-    "id": "<numeric id, e.g. 62>",
-    "hostname": "<hostname, e.g. W62-SERVER1>",
-    "username": "<username, e.g. Administrator>",
-    "ip_prefix": "<ip prefix, e.g. 10.21.62>",
-    "path_prefix": "<path prefix, e.g. D:\\W62-DHCP>",
-    "terminal": "<PowerShell / bash / cmd>"
-  },
+  "global_prompt": "",
+  "global_constraints": {},
+  "scene_anchor": {"username": null},
+  "_username_comment": "终端图填可出域的会话用户名；images[].username 可覆盖。无身份图默认 anonymous，不读取本机账号。",
   "image_policy": {
-    "_comment": "Global policy applied to all images in this batch.",
     "schema_version": "2.0",
-    "default_asset_type": "screenshot",
-    "default_mode": "screenshot_strict",
+    "default_asset_type": "illustration",
+    "default_mode": "generic",
     "fail_on_prompt_risk": true,
     "allow_negative_forbidden_terms": true,
-    "probe_retries": 3,
+    "probe_retries": 1,
     "probe_timeout": 180,
     "batch_timeout": 180,
     "skip_existing_files": true,
+    "screenshot_forbidden_terms": ["流程图", "讲解板", "poster", "flowchart"],
+    "diagram_forbidden_terms": ["海报", "悬浮标注", "poster", "callout"],
     "ui_density": "low_information_density",
-    "crop_browser_chrome": true,
-    "forbid_localhost_or_dev_url": false,
-    "_forbid_localhost_comment": "false = allow localhost as real app URL; only avoid fake production domains",
-
-    "screenshot_forbidden_terms": [
-      "流程图", "架构图", "讲解板", "说明面板",
-      "悬浮标注", "箭头标注", "海报", "AI生成", "示意图",
-      "poster", "callout", "annotation", "flowchart", "diagram"
-    ],
-    "diagram_forbidden_terms": [
-      "海报", "讲解板", "说明面板",
-      "悬浮标注", "箭头标注", "AI生成",
-      "poster", "callout", "annotation"
-    ],
-
-    "quality_constraints": {
-      "consistency": true,
-      "pixel_sharpness": true,
-      "no_blur_or_mosaic": true,
-      "time_consistency": true
-    },
-
-    "required_image_fields": [
-      "name", "asset_type", "mode", "resolution", "consistency_group", "prompt"
-    ],
-    "required_global_fields": [
-      "global_prompt", "global_constraints", "scene_anchor", "image_policy", "images"
-    ]
+    "crop_browser_chrome": false,
+    "quality_constraints": {"consistency": true, "pixel_sharpness": true, "no_blur_or_mosaic": true, "time_consistency": true},
+    "required_image_fields": ["name", "asset_type", "mode", "resolution", "consistency_group", "prompt"],
+    "required_global_fields": ["global_prompt", "global_constraints", "scene_anchor", "image_policy", "images"]
   },
   "images": [
     {
-      "_comment": "=== Image entry template v2.0. Copy this block for each image. ===",
       "name": "img_001",
-      "_name_comment": "Must follow img_NNN format: img_001, img_002, ... continuous numbers, no gaps.",
-
-      "asset_type": "screenshot",
-      "_asset_type_comment": "One of: screenshot, diagram, ui_mockup, photo, illustration.",
-
-      "mode": "screenshot_strict",
-      "_mode_comment": "screenshot_strict (for screenshot), diagram_strict (for diagram), generic (for others).",
-
+      "asset_type": "illustration",
+      "mode": "generic",
       "resolution": "auto",
       "aspect_ratio": "auto",
-      "_resolution_comment": "auto inherits the batch tier; the ratio follows a reference image or asset-type fallback. Set an explicit aspect_ratio when the request specifies one.",
-
-      "consistency_group": "<group name, e.g. dhcp_export_w62>",
-      "_consistency_group_comment": "同组图片保持桌面构图一致。先生成完整桌面并排入终端内容，自查首张成图后制作余图，默认整批送审。仅在已批准计划明确需要选择风格时单审首图。使用参考图编辑时始终引用同一锚图，保持桌面不变，仅修改终端正文。",
-
-      "prompt": "<per-image content description — must be compatible with global_prompt and global_constraints>",
-
-      "fixup_type": null,
-      "_fixup_type_comment": "OPTIONAL. null for normal generation. Use 'clarity' for the fixed anti-blur repair prompt, or 'content' for single-point replacement fixup.",
-
+      "consistency_group": "main",
+      "terminal_os": null,
+      "username": null,
+      "clock_time": null,
       "reference_image": null,
-      "_reference_image_comment": "OPTIONAL. Set to null for txt2img. Set to a file path for img2img fixup. When non-null, prompt should describe the DESIRED CHANGE, not the full scene."
+      "prompt": "在此写主体与构图；有参考图时说明修改区域、改动值及保留项。"
     }
-  ],
-  "_images_comment": "Each entry in images[] maps to one generated image. total_count must equal the length of this array. For img2img fixup images, include reference_image; for txt2img, omit it."
+  ]
 }

@@ -1,6 +1,6 @@
 {
   "name": "lab-report",
-  "description": "托管实验报告：本地完整运行并留存真实产物，按结果制图并审阅，填写与首次验收 Word，再组装交付。",
+  "description": "实操 Word：完整执行、留实操记录、据结果配图并审阅、制作和验收 Word、组装交付。仅用已有材料时裁掉未委托步骤。",
   "steps": [
     {
       "id": "execute",
@@ -15,10 +15,6 @@
       "id": "image",
       "module": "image",
       "action": "ai",
-      "actions": [
-        "ai",
-        "diagram"
-      ],
       "needs": ["execute"],
       "inputs": ["request", "task.result", "task.run_artifacts"],
       "outputs": [

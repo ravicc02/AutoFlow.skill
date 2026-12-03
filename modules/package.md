@@ -1,10 +1,10 @@
 # Package module
 
-本模块负责按托管配方组装交付。Word 实操报告的打包、清单和 `--verify-only` 照常；只复用已有 Word 验收证据，不在打包或交付阶段重跑 Word 专项检查。
+本模块只组装已通过对应模块验收的交付物，不替代上游验收。
 
 ## Action
 
-- `assemble`: create an inspectable delivery folder, archive when requested, and machine-readable manifest.
+- `assemble`：生成可检查的交付目录、ZIP 与机器可读清单；不要求 ZIP 时，不在计划中加入该步骤。
 
 Derive package contents and naming from the user request and the artifact manifest. Do not zip the entire workspace by habit. Include only declared artifacts plus required runtime files, documentation, or source dependencies. Use the exact archive name in the request; when an archive is required but unnamed, use `submit.zip`. Do not add invented suffixes such as "final", "v2", or "AI version".
 
@@ -12,7 +12,7 @@ Derive package contents and naming from the user request and the artifact manife
 
 Write `.autoflow/intermediate/plans/package.json` with `source_root`, `include_paths`, `exclude_globs`, output names, and `requirement_ids` for every included path. Final deliverables must be written below `submit/`. Run all source/application verification first in `.autoflow/intermediate/verification/`; never execute tests, migrations, installers, or applications in `submit/`.
 
-When an archive is required, publish both an inspectable delivery folder and its archive. If only the report is requested, include only the final document; include screenshots, logs, data, video, or code only when the requirement calls for them. Before packaging, review every selected artifact against the requested count, relevance, quality, and naming. Do not treat file existence as acceptance. Duplicate intermediates, editor leftovers, and logs that were not requested are excluded.
+按 `include_paths` 只收入委托的最终文件；未要求交付的图、日志、数据、源码、草稿及编辑器临时文件不入包。冻结前逐项核对数量、相关性、质量和命名，文件存在不等于验收。
 
 Run `package_submission.py --config .autoflow/intermediate/plans/package.json` exactly once after inputs are frozen. It assembles in an isolated staging directory, recursively excludes VCS/runtime/cache/secret/build/metadata paths, validates the folder and archive, then atomically publishes the result. The `autoflow/package-manifest/1.0` manifest is run metadata and is written to `.autoflow/intermediate/plans/`, never inside `submit/`. After publication run only:
 

@@ -37,6 +37,7 @@ from autoflow_core import (  # noqa: E402
     validate_environment_report,
     validate_office_acceptance,
     validate_package_acceptance,
+    validate_requirement_map,
     validate_unpacked_final_locations,
     validate_video_acceptance,
     validate_workflow_definition,
@@ -257,9 +258,7 @@ class AutoFlowTestCase(unittest.TestCase):
 
     def test_word_only_recipe_can_finish_and_requires_delivery_stop(self):
         _, workflow, state, manifest, paths = self.init("document")
-        refresh_ready(workflow, state)
-        transition_step(workflow, state, manifest, paths, "task", "skipped", "Not needed", {})
-        transition_step(workflow, state, manifest, paths, "image", "skipped", "Not needed", {})
+        self.assertEqual(refresh_ready(workflow, state), ["word"])
         self.complete_step(workflow, state, manifest, paths, "word", self.make_office_artifacts(paths["submit"]))
         self.assertTrue(state["gates"]["delivery"]["active"])
         self.assertEqual(state["gates"]["delivery"]["status"], "pending")
@@ -278,8 +277,6 @@ class AutoFlowTestCase(unittest.TestCase):
 
     def test_word_delivery_does_not_require_out_of_scope_course_evidence(self):
         _, workflow, state, manifest, paths = self.init("document")
-        transition_step(workflow, state, manifest, paths, "task", "skipped", "不执行实操", {})
-        transition_step(workflow, state, manifest, paths, "image", "skipped", "本用例只验证验收范围", {})
         self.complete_step(workflow, state, manifest, paths, "word", self.make_office_artifacts(paths["submit"]))
         self.prepare_delivery_review(workflow, manifest, paths)
         requirement_map = load_json(paths["requirement_map"])
@@ -310,8 +307,6 @@ class AutoFlowTestCase(unittest.TestCase):
 
     def test_office_acceptance_rejects_stale_validation_report(self):
         _, workflow, state, manifest, paths = self.init("document")
-        transition_step(workflow, state, manifest, paths, "task", "skipped", "Not needed", {})
-        transition_step(workflow, state, manifest, paths, "image", "skipped", "Not needed", {})
         artifacts = self.make_office_artifacts()
         artifacts["office.document"].write_text("changed after validation", encoding="utf-8")
         refresh_ready(workflow, state)
@@ -320,7 +315,7 @@ class AutoFlowTestCase(unittest.TestCase):
             transition_step(workflow, state, manifest, paths, "word", "completed", "done", artifacts)
 
     def test_failed_step_sets_workflow_failed(self):
-        _, workflow, state, manifest, paths = self.init("document")
+        _, workflow, state, manifest, paths = self.init("custom")
         transition_step(workflow, state, manifest, paths, "task", "running", "started", {})
         transition_step(workflow, state, manifest, paths, "task", "failed", "real execution failed", {})
         self.assertEqual(state["steps"]["task"]["status"], "failed")
@@ -1192,9 +1187,56 @@ class AutoFlowTestCase(unittest.TestCase):
         self.assertEqual(recommend_recipe("写个课程报告，里面要放架构图")["selected"], "document")
         self.assertEqual(recommend_recipe("季度总结报告，配两张数据图表，输出 Word")["selected"], "document")
 
-    def test_auto_recipe_negated_experiment_is_not_lab_recipe(self):
-        # "不用跑实验" contains "实验" but the user explicitly wants no experiment run.
-        self.assertEqual(recommend_recipe("写份课程报告，加个示意图就行，不用跑实验")["selected"], "document")
+    def test_auto_recipe_only_materials_does_not_add_execution(self):
+        for text in ("写份课程报告，加个示意图就行，不用跑实验", "只用已有材料填 Word 实验报告，不用跑实验"):
+            with self.subTest(text=text):
+                self.assertEqual(recommend_recipe(text)["selected"], "document")
+
+    def test_auto_recipe_distinguishes_operation_from_development(self):
+        expected = {
+            "运行给定脚本并交日志": "custom",
+            "运行数据库脚本并交实操报告": "lab-report",
+            "实际运行实验并交报告和 PPT": "custom",
+            "交付可运行项目和 PPT，不交 Word": "custom",
+            "只分析现有视频": "custom",
+            "整理已有资料做PPT": "presentation",
+            "只用已有结果生成Word": "document",
+            "交付可运行项目和PPT，不交Word": "custom",
+        }
+        for text, recipe in expected.items():
+            with self.subTest(text=text):
+                self.assertEqual(recommend_recipe(text)["selected"], recipe)
+        self.assertEqual(recommend_recipe("录制真实操作视频并交付")["video_action"], "record")
+        self.assertEqual(recommend_recipe("裁剪这段已有录屏视频")["video_action"], "process")
+
+    def test_planned_figures_require_the_selected_image_action(self):
+        _, workflow, _, _, paths = self.init("document")
+        data = load_json(paths["requirement_map"])
+        for route in ("capture", "diagram", "chart", "ai"):
+            with self.subTest(route=route):
+                figure = {"id": "F1", "route": route, "requirement_ids": ["R1"]}
+                if route == "ai":
+                    figure.update(scene="terminal", terminal_os="windows")
+                data["planned_figures"] = [figure]
+                save_json(paths["requirement_map"], data)
+                with self.assertRaisesRegex(AutoFlowError, "image\\." + route):
+                    validate_requirement_map(paths["requirement_map"], workflow)
+        workflow["steps"].append({"id": "image", "module": "image", "action": "ai", "outputs": ["image.assets"]})
+        self.assertEqual(validate_requirement_map(paths["requirement_map"], workflow)["planned_figures"], [figure])
+        figure.pop("terminal_os")
+        save_json(paths["requirement_map"], data)
+        with self.assertRaisesRegex(AutoFlowError, "terminal_os"):
+            validate_requirement_map(paths["requirement_map"], workflow)
+
+    def test_workflow_rejects_input_without_dependency(self):
+        _, workflow, _, _, _ = self.init("document")
+        workflow["steps"].append({"id": "source", "module": "task", "action": "research", "needs": [],
+                                  "inputs": ["request"], "outputs": ["notes"], "validator": "artifacts_exist"})
+        workflow["steps"][0]["inputs"].append("notes")
+        with self.assertRaisesRegex(AutoFlowError, "needs"):
+            validate_workflow_definition(workflow)
+        workflow["steps"][0]["needs"] = ["source"]
+        validate_workflow_definition(workflow)
 
     def test_auto_recipe_plain_document_stays_document(self):
         selection = recommend_recipe("帮我写一份季度总结报告，输出 Word")
@@ -1305,13 +1347,16 @@ class AutoFlowTestCase(unittest.TestCase):
 
     def test_image_step_declares_multiple_actions(self):
         workflow_path = initialize_run(self.request, self.root / "multi-image", "lab-report")
-        workflow = load_json(workflow_path)
+        workflow, state, _, _ = load_run(workflow_path)
         image_step = next(step for step in workflow["steps"] if step["module"] == "image")
         self.assertEqual(image_step["action"], "ai")
-        self.assertEqual(image_step["actions"], ["ai", "diagram"])
-        # Both declared actions must be probed for capability, not just the primary one.
-        self.assertIn("ai", workflow["capabilities"]["image"]["actions"])
-        self.assertIn("diagram", workflow["capabilities"]["image"]["actions"])
+        self.assertEqual(set(workflow["capabilities"]["image"]["actions"]), {"ai"})
+        image_step["actions"] = ["diagram"]
+        sync_planning_state(workflow, state)
+        routed = route_for_workflow(workflow, state, "image")
+        self.assertEqual(set(routed["capabilities"]["image"]["actions"]), {"ai", "diagram"})
+        self.assertTrue(routed["action_docs"]["ai"].endswith("#生图规范"))
+        self.assertTrue(routed["action_docs"]["diagram"].endswith("#dsl-结构图"))
 
     def test_multiple_image_actions_reject_unknown_action(self):
         workflow_path = initialize_run(self.request, self.root / "bad-image", "custom")
