@@ -20,6 +20,7 @@ file's directory — with `.autoflow/` directly anchored there:
 ```
 
 Pass `--output-dir` to place the run elsewhere explicitly.
+旧版 AutoLab 的 `workflow.json` 不兼容；使用 `autoflow.py init` 创建新运行。
 
 `workflow.json.directories` is the authoritative path map for the run. Agents
 must use it instead of inventing sibling folders.
@@ -83,7 +84,7 @@ Allowed modules and actions:
 
 An image step declares `action` as its primary route. It may also declare `actions` — an array of image actions produced as one deliverable family. For example `{"action": "ai", "actions": ["ai", "diagram"]}` renders terminal/application screenshots through `ai` and an architecture diagram through `diagram` in the same step. The primary `action` is always included; validation requires every declared action's backend to be available, and `route` reports them together. Screenshots of a real local web page stay on `capture`; application and terminal visuals use `ai`.
 
-Office steps use `office_acceptance` with `office.document` and `office.validation`; `format` dispatches to `modules/office/{word,ppt,excel}.md`. The route's `module_files` lists `modules/office.md` before that format file, while the legacy `module_file` remains the format file. Managed routes use the capability snapshot saved with the workflow; a local backend or selection change requires re-planning. Video steps use `video_acceptance` with `video.media` and `video.validation`. Package steps use `package_acceptance` with `package.bundle` and `package.manifest`. Other steps use `artifacts_exist` unless their module contract defines a stricter report validator.
+Office steps use `office_acceptance` with `office.document` and `office.validation`; `format` dispatches to `modules/office/{word,ppt,excel}.md`. The route's `module_files` lists `modules/office.md` before that format file, while `module_file` remains the format file. Word 正文新增或改写另返回 [improve.md](../modules/office/improve.md) 并验收成稿；纯机械 `office.edit` 可在计划中填写 `word_improvement_exempt` 理由。声明 `capture` 的图像步骤须登记 `image.assets`，完成时核验[逐图回执](../modules/image.md#网页采集)，即使使用 `artifacts_exist` 也不例外。托管路由使用计划记录的能力快照，更换后端须重订计划。视频使用 `video_acceptance` 和 `video.media`／`video.validation`；打包使用 `package_acceptance` 和 `package.bundle`／`package.manifest`。
 
 ## State transitions
 

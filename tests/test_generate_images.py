@@ -209,13 +209,15 @@ class GenerateImageTaskTests(unittest.TestCase):
         self.assertIn("右对齐", body["prompt"])
         self.assertNotIn("or system chrome", body["prompt"])
 
-    def test_missing_explicit_config_never_generates_from_examples(self):
+    def test_batch_without_valid_config_never_generates_from_examples(self):
         with tempfile.TemporaryDirectory() as temp, \
-             patch.object(sys, "argv", ["generate_images.py", "--config", str(Path(temp) / "missing.json")]), \
-             patch.object(generate_images, "generate_from_config") as default:
-            with self.assertRaises(SystemExit):
-                generate_images.main()
-        default.assert_not_called()
+             patch.object(generate_images, "generate_from_config") as generate:
+            for args in ([], ["--config", str(Path(temp) / "missing.json")]):
+                with self.subTest(config_provided=bool(args)), \
+                     patch.object(sys, "argv", ["generate_images.py", *args]), \
+                     self.assertRaises(SystemExit):
+                    generate_images.main()
+        generate.assert_not_called()
 
     def test_batch_report_preserves_http_generation_error(self):
         task = {

@@ -25,7 +25,7 @@ python -m pip install -r requirements.txt
 | Git for task research/build | `git --version` | Use the host package manager, for example `winget install --id Git.Git -e`, `brew install git`, or `sudo apt-get install git`. |
 | Node tooling | `node --version` | Use the host package manager, for example `winget install --id OpenJS.NodeJS.LTS -e`, `brew install node`, or `sudo apt-get install nodejs npm`. |
 | .NET SDK for Minimax Word | `dotnet --version` | Use the official .NET installer or the host package manager, for example `winget install --id Microsoft.DotNet.SDK.8 -e`, `brew install dotnet-sdk`, or `sudo apt-get install dotnet-sdk-8.0`. |
-| Browser capture | `python -c "import playwright"` | `python -m pip install playwright`, then `python -m playwright install chromium`. If the browser is not on `PATH`, set `AUTOFLOW_BROWSER_PATH` to its executable. |
+| 网页采集 | 用 [内置采集脚本](../modules/image.md#网页采集)试采实际页面 | 缺 Python 包时运行 `python -m pip install playwright`；缺浏览器时安装 `python -m playwright install chromium`，或将 `AUTOFLOW_BROWSER_PATH` 指向已安装的 Chrome／Edge 可执行文件。包可导入不等于浏览器可启动。 |
 | Mermaid diagrams | `mmdc --version` | `npm install -g @mermaid-js/mermaid-cli` |
 | D2 diagrams | `d2 --version` | Use the host package manager or the [official D2 installer](https://d2lang.com/tour/install/). |
 | PlantUML diagrams | `plantuml -version` | Install PlantUML and its required Java runtime. |

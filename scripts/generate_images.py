@@ -819,7 +819,7 @@ def generate_image_task(task_info: dict) -> Dict:
 
 
 def generate_from_config(
-    config_path: str = "examples/prompt_config.example.json",
+    config_path: str,
     timeout: Optional[int] = None,
     force_existing: bool = False,
 ):
@@ -1071,7 +1071,7 @@ def parse_args():
             '  Add "reference_image": "path/to/ref.png" to any image entry in prompt_config.json\n'
         ),
     )
-    parser.add_argument("--config", "-c", help="Path to prompt_config.json (default: examples/prompt_config.example.json)")
+    parser.add_argument("--config", "-c", help="Path to the required batch prompt_config.json")
     parser.add_argument("--check", action="store_true", help="Test upstream API connectivity without generating images")
     parser.add_argument("--prompt", "-p", help="Single test prompt (used with --check or standalone test)")
     parser.add_argument("--ref-image", "-r", help="单图编辑使用的参考图路径")

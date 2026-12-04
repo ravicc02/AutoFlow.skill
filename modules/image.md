@@ -50,7 +50,10 @@
 
 ## 网页采集
 
-用 [Playwright 采集脚本](../scripts/capture_frontend_screenshots.py) 及[采集计划示例](../examples/browser_capture_plan.example.json)。确认页面实际可达，完成触发操作并等目标状态出现再采集。完整视口选 `viewport`；跨屏的单个板块选 `selector` 和 `capture_selector`；整个页面就是一个板块才选 `page`。不裁断板块、不把不同板块拼成长图。记下实际 URL、触发操作和取证时点；采集失败先修运行或采集，不用 AI 图顶替。截图只证明可见状态，不替代行为测试。
+正式网页原图只用路由 `capture.entrypoint` 指定的 [AutoFlow Playwright 脚本](../scripts/capture_frontend_screenshots.py)，不换成内置浏览器、浏览器 MCP、自写截图脚本、历史图或 AI 图。参考[采集计划示例](../examples/browser_capture_plan.example.json)，按实际页面编写操作及 `expect_visible`（最后一个动作后仍可见的目标状态选择器）。完整视口用 `viewport`；跨屏单个板块用 `selector` 和 `capture_selector`；整个页面只有一个板块才用 `page`。不裁断或拼接板块。
+
+- **托管**：节点进入 `running` 后执行 `python <capture.entrypoint> --workflow <workflow.json> --step <图像步骤ID> --config <采集计划.json> --output-dir <image.assets目录>`。每个 `screenshots[].name` 对应已批准的 `planned_figures[].id`。官方脚本在断言通过后保存 `<图位ID>.png`，同目录自动写 `<图位ID>.capture.json`（运行、节点、修订、哈希、尺寸、实际网址和时间）；不手写、重命名或补签回执。可拆批，只重采仍缺结果的图；遇到项目代码变更，按[修复后重采](task.md#网页功能修复与重采)回退，旧图不能用于新版本。
+- **直连**：同一脚本，不传 `--workflow`、`--step`，只交所需 PNG。环境缺失先按[环境初始化](../references/init.md)补齐；若目标状态没出现，区分页面缺陷与选择器／等待失败，修正后重试**原场景**。必验场景不能用弱断言或另一成功场景顶替。截图只证明可见状态，不替代行为测试。
 
 ## DSL 结构图
 

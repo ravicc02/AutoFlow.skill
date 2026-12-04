@@ -82,9 +82,12 @@ class AutoFlowTestCase(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def init(self, recipe):
+    def init(self, recipe, *, steps=None, figures=()):
         workflow_path = initialize_run(self.request, self.root / "run", recipe)
         workflow, state, manifest, paths = load_run(workflow_path)
+        if steps is not None:
+            workflow["steps"] = steps
+            sync_planning_state(workflow, state)
         self.make_routing_capabilities_available(workflow)
         save_json(workflow_path, workflow)
         paths["work_plan"].write_text(COMPLETE_PLAN, encoding="utf-8")
@@ -112,7 +115,7 @@ class AutoFlowTestCase(unittest.TestCase):
                         "validation": {"status": "pending", "evidence": ""},
                     }
                 ],
-                "planned_figures": [],
+                "planned_figures": list(figures),
             },
         )
         with patch("autoflow_core.workflow_capabilities", return_value=workflow["capabilities"]):
@@ -199,11 +202,105 @@ class AutoFlowTestCase(unittest.TestCase):
                     "sha256": hash_path(document),
                     "size": document.stat().st_size,
                 },
-                "checks": [{"name": "test_validation", "status": "passed", "evidence": "fixture"}],
+                "checks": ([{"name": "test_validation", "status": "passed", "evidence": "fixture"}]
+                           + ([{"name": "word_improvement_review", "status": "passed", "evidence": "fixture"}]
+                              if format_name == "word" else [])),
                 "overall_pass": True,
             },
         )
         return {"office.document": document, "office.validation": report}
+
+    def test_managed_word_requires_improvement_review_before_completion(self):
+        _, workflow, state, manifest, paths = self.init("document")
+        artifacts = self.make_office_artifacts(paths["submit"])
+        report = load_json(artifacts["office.validation"])
+        report["checks"] = [{"name": "first_person_review", "status": "info", "evidence": "命中‘我们’"}]
+        save_json(artifacts["office.validation"], report)
+        transition_step(workflow, state, manifest, paths, "word", "running", "", {})
+        with self.assertRaisesRegex(AutoFlowError, "word_improvement_review"):
+            transition_step(workflow, state, manifest, paths, "word", "completed", "", artifacts)
+        self.assertFalse(manifest["artifacts"])
+        report["checks"].append({"name": "word_improvement_review", "status": "passed", "evidence": "对照当前成稿复核"})
+        save_json(artifacts["office.validation"], report)
+        transition_step(workflow, state, manifest, paths, "word", "completed", "", artifacts)
+        self.assertEqual(state["steps"]["word"]["status"], "completed")
+
+        # 旧版已登记、尚未签收的 Word 同样必须补齐润色复核。
+        report["checks"].pop()
+        save_json(artifacts["office.validation"], report)
+        register_step_artifacts(workflow, manifest, workflow["steps"][0], artifacts)
+        self.prepare_delivery_review(workflow, manifest, paths)
+        packet = gate_review_packet(workflow, state, manifest, paths, "delivery")
+        self.assertFalse(packet["ready_for_decision"])
+        self.assertTrue(any("word_improvement_review" in error for error in packet["validation_errors"]))
+
+    def test_only_word_edit_can_explicitly_exempt_mechanical_changes_from_polish(self):
+        _, workflow, state, manifest, paths = self.init("document")
+        step = workflow["steps"][0]
+        step["word_improvement_exempt"] = "只改页边距"
+        with self.assertRaisesRegex(AutoFlowError, "word_improvement_exempt"):
+            validate_workflow_definition(workflow)
+        step["action"] = "edit"
+        validate_workflow_definition(workflow)
+        artifacts = self.make_office_artifacts(paths["submit"])
+        report = load_json(artifacts["office.validation"])
+        report["checks"] = report["checks"][:1]
+        save_json(artifacts["office.validation"], report)
+        self.complete_step(workflow, state, manifest, paths, "word", artifacts)
+
+    def test_capture_completion_rejects_missing_wrong_or_stale_official_receipts(self):
+        from PIL import Image
+
+        steps = [{"id": "pages", "module": "image", "action": "capture", "needs": [], "inputs": ["request"],
+                  "outputs": ["image.assets"], "validator": "artifacts_exist"}]
+        figures = [{"id": "P01", "route": "capture", "source": "保存后显示已更新", "expect_visible": ["#saved"],
+                    "requirement_ids": ["R1"]},
+                   {"id": "P02", "route": "capture", "source": "刷新后仍显示已更新", "expect_visible": ["#persisted"],
+                    "requirement_ids": ["R1"]}]
+        _, workflow, state, manifest, paths = self.init("custom", steps=steps, figures=figures)
+        batch = paths["submit"] / "pages"
+        batch.mkdir()
+        output = {"image.assets": batch}
+        receipts = {}
+        for figure in figures:
+            name = figure["id"]
+            png = batch / f"{name}.png"
+            Image.new("RGB", (8, 8)).save(png)
+            receipts[name] = {
+                "$schema": "autoflow/browser-capture/1.0", "backend": "capture_frontend_screenshots.py",
+                "workflow_id": workflow["workflow_id"],
+                "step_id": "pages", "revision": 0, "figure_id": name, "file": png.name,
+                "sha256": hash_path(png), "url": "http://127.0.0.1:3000/", "scope": "viewport",
+                "capture_time": "2026-12-04T22:30:00+08:00", "expect_visible": figure["expect_visible"], "pixels": [8, 8],
+            }
+        transition_step(workflow, state, manifest, paths, "pages", "running", "", {})
+        save_json(batch / "capture_review.json", {"status": "passed", "backend": "AutoFlow"})
+        with self.assertRaisesRegex(AutoFlowError, "P01.*receipt|P01.capture.json"):
+            transition_step(workflow, state, manifest, paths, "pages", "completed", "", output)
+        save_json(batch / "P01.capture.json", receipts["P01"])
+        with self.assertRaisesRegex(AutoFlowError, "P02.*receipt|P02.capture.json"):
+            transition_step(workflow, state, manifest, paths, "pages", "completed", "", output)
+        for bad in ({"sha256": "tampered"}, {"workflow_id": "other-run"}, {"expect_visible": ["#other-scenario"]},
+                    {"file": "P01.png"}, {"backend": "host-browser"}, {"pixels": [1, 1]}):
+            with self.subTest(bad=bad), self.assertRaises(AutoFlowError):
+                save_json(batch / "P02.capture.json", dict(receipts["P02"], **bad))
+                transition_step(workflow, state, manifest, paths, "pages", "completed", "", output)
+        self.assertFalse(manifest["artifacts"])
+        save_json(batch / "P02.capture.json", receipts["P02"])
+        transition_step(workflow, state, manifest, paths, "pages", "completed", "", output)
+        self.assertEqual(state["steps"]["pages"]["status"], "completed")
+        # 模拟旧版已登记但未留回执的截图；就算整个目录哈希匹配，也不能作为新签收的凭据。
+        (batch / "P02.capture.json").unlink()
+        register_step_artifacts(workflow, manifest, steps[0], output)
+        self.prepare_delivery_review(workflow, manifest, paths)
+        packet = gate_review_packet(workflow, state, manifest, paths, "delivery")
+        self.assertFalse(packet["ready_for_decision"])
+        self.assertTrue(any("P02" in error for error in packet["validation_errors"]))
+        save_json(batch / "P02.capture.json", receipts["P02"])
+        revise_step(workflow, state, manifest, paths, "pages", "重新执行同一场景")
+        transition_step(workflow, state, manifest, paths, "pages", "running", "", {})
+        with self.assertRaisesRegex(AutoFlowError, "revision"):
+            transition_step(workflow, state, manifest, paths, "pages", "completed", "", output)
 
     def test_office_acceptance_allows_info_but_blocks_failed(self):
         # 判断类规则产出 status=info 的提示线索不阻断交付；只有 status=failed 阻断。
@@ -247,7 +344,7 @@ class AutoFlowTestCase(unittest.TestCase):
                     if item["required"]
                 ],
                 "artifact_results": [
-                    {"id": item["id"], "present": True, "correct": True, "notes": "verified"}
+                    {"id": item["id"], "producer": item["producer"], "present": True, "correct": True, "notes": "verified"}
                     for item in manifest["artifacts"]
                 ],
                 "issues_found": [],
@@ -273,6 +370,56 @@ class AutoFlowTestCase(unittest.TestCase):
         self.assertTrue(Path(review["review_file"]).is_absolute())
         self.assertIn("known limitations or an explicit statement that none remain", review["required_display"])
         approve_gate(workflow, state, manifest, paths, "delivery", "User accepted the Office delivery")
+        self.assertEqual(state["status"], "completed")
+
+    def test_delivery_review_detects_misplaced_or_incomplete_inventory_before_signoff(self):
+        _, workflow, state, manifest, paths = self.init("document")
+        self.complete_step(workflow, state, manifest, paths, "word", self.make_office_artifacts(paths["submit"]))
+        placeholder = load_json(paths["delivery_review"])
+        self.prepare_delivery_review(workflow, manifest, paths)
+        good = load_json(paths["delivery_review"])
+        misplaced = paths["submit"] / "delivery_review.json"
+        save_json(misplaced, good)
+        save_json(paths["delivery_review"], placeholder)
+        packet = gate_review_packet(workflow, state, manifest, paths, "delivery")
+        self.assertFalse(packet["ready_for_decision"])
+        self.assertEqual(Path(packet["review_file"]), paths["config"] / "delivery_review.json")
+        self.assertTrue(any(str(paths["delivery_review"]) in error for error in packet["validation_errors"]))
+        misplaced.unlink()
+        for broken in (dict(good, requirement_results=[]), dict(good, artifact_results=[]),
+                       dict(good, requirement_results=good["requirement_results"] * 2),
+                       dict(good, artifact_results=good["artifact_results"] * 2)):
+            save_json(paths["delivery_review"], broken)
+            packet = gate_review_packet(workflow, state, manifest, paths, "delivery")
+            self.assertFalse(packet["ready_for_decision"])
+            self.assertTrue(packet["validation_errors"])
+            with self.assertRaises(AutoFlowError):
+                approve_gate(workflow, state, manifest, paths, "delivery", "签收")
+        save_json(paths["delivery_review"], good)
+        self.assertTrue(gate_review_packet(workflow, state, manifest, paths, "delivery")["ready_for_decision"])
+
+    def test_delivery_review_disambiguates_shared_word_and_ppt_artifact_ids(self):
+        steps = [
+            {"id": fmt, "module": "office", "action": "create", "format": fmt, "needs": [], "inputs": ["request"],
+             "outputs": ["office.document", "office.validation"], "validator": "office_acceptance"}
+            for fmt in ("word", "ppt")
+        ]
+        _, workflow, state, manifest, paths = self.init("custom", steps=steps)
+        for fmt in ("word", "ppt"):
+            self.complete_step(workflow, state, manifest, paths, fmt, self.make_office_artifacts(paths["submit"] / fmt, fmt))
+        self.prepare_delivery_review(workflow, manifest, paths)
+        review_file = paths["delivery_review"]
+        review = load_json(review_file)
+        ambiguous = [dict(item) for item in review["artifact_results"]]
+        del ambiguous[0]["producer"]
+        save_json(review_file, dict(review, artifact_results=ambiguous))
+        packet = gate_review_packet(workflow, state, manifest, paths, "delivery")
+        self.assertFalse(packet["ready_for_decision"])
+        self.assertTrue(any("producer" in error for error in packet["validation_errors"]))
+        save_json(review_file, review)
+        packet = gate_review_packet(workflow, state, manifest, paths, "delivery")
+        self.assertTrue(packet["ready_for_decision"], packet["validation_errors"])
+        approve_gate(workflow, state, manifest, paths, "delivery", "确认 Word 和 PPT")
         self.assertEqual(state["status"], "completed")
 
     def test_word_delivery_does_not_require_out_of_scope_course_evidence(self):

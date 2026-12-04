@@ -16,10 +16,10 @@ Read this reference when preparing PLAN_STOP or DELIVERY_STOP, or when a run inc
 
 ### 运行配图的逐图验收
 
-在 `PLAN_STOP` 审阅中逐图展示 **图号、图位或交付文件、路由、取材来源、要核对的可见结果**，并绑定 `requirement_ids`。可将取材写入图项 `source`，将可见结果写到对应需求的 `acceptance`，不新增审批或必填 JSON 字段。运行尚未开始时，写计划中的检查条件，不预填执行结果。
+在 `PLAN_STOP` 审阅中逐图展示 **图号、图位或交付文件、路由、取材来源、要核对的可见结果**，并绑定 `requirement_ids`。可将取材写入图项 `source`，将可见结果写到对应需求的 `acceptance`。运行尚未开始时，写检查条件，不预填执行结果。
 
 - **命令行结果 → `ai`**：写出产生画面的实际执行步骤、预期产物文件或日志段，以及要和原始输出核对的内容。例如「F03 → Word 运行结果 → `verify_stats.py` 日志 → 图中总词数、汇总值与日志一致」。不以预期输出替代未产生的产物。
-- **开发项目网页 → `capture`**：写出真实浏览器中的触发操作、采集时机和可见状态。例如「还书：在借阅记录点击归还，等该记录显示‘已归还’后采集；核对记录标识与状态」。只写「还书成功截图」不够。若页面路径待 `SOURCE_STOP` 或实现后确定，先写可由用户界面到达的入口和操作，不编造 URL。截图只能证明画面可见的状态；重启持久化、并发等行为另用实际测试结果证明。
+- **真实网页 → `capture`**：图位 `id` 用不重名的文件安全名称，`source` 写触发操作和预期状态，可预先确定时登记 `expect_visible` 选择器。运行时按[网页采集](../modules/image.md#网页采集)执行。完成节点必须提交匹配计划图位、当前运行／节点／修订与 PNG 哈希的官方脚本回执；目录存在或手填通过不能代替。截图不替代并发、持久化等行为测试。
 
 AI 图位注明 `scene`（`terminal`、`app`、`ui`、`static`）；终端图另填 `terminal_os: "linux"` 或 `"windows"`，非实操的演示可标 `static_demo: true`。在 `image.assets` 目录根部登记 `terminal_review.json`，例如：
 
@@ -74,7 +74,7 @@ Run project/source verification before assembly in `.autoflow/intermediate/verif
 Before DELIVERY_STOP approval, fill `delivery_review.json` using schema `autoflow/delivery-review/1.0`:
 
 - exactly one result for every required requirement;
-- exactly one result for every registered artifact;
+- 每件登记产物恰好一条；Word／PPT 共用 `office.document` 或 `office.validation` 等 ID 时，`artifact_results` 按 `id` 与 `producer`（步骤 ID）分别填写；唯一 ID 可省略 `producer`；
 - `present=true` and `correct=true` for each result;
 - evidence artifact ids that exist in the manifest;
 - no unresolved issues;

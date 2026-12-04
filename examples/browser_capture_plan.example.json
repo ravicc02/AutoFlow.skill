@@ -26,7 +26,7 @@
   },
   "screenshots": [
     {
-      "name": "img_005",
+      "name": "P01",
       "heading": "3.2 Frontend Page Demo",
       "url_path": "/login",
       "full_url": "http://127.0.0.1:3000/login",
@@ -35,6 +35,7 @@
       "capture_scope": "selector",
       "capture_selector": "main",
       "wait_after_actions_ms": 800,
+      "expect_visible": ["main h1:text-is('订单列表')"],
       "actions": [
         {
           "type": "goto",
@@ -63,6 +64,7 @@
     "Default presentation_mode is site_only: the frontend should look like the real site/app, not a lab instruction shell.",
     "Prefer a concrete page URL such as /login or /index.html instead of relying on a bare server root.",
     "Relative goto values are allowed and will be resolved against base_url.",
+    "For managed capture, name each shot after its approved planned_figures ID and adapt expect_visible to the real final state.",
     "Use capture_scope viewport for one viewport, selector plus capture_selector for one complete board that exceeds the viewport, and page only when the full page is one board.",
     "Do not use long screenshots to combine multiple boards. A complete single board may be taller than one viewport."
   ]
