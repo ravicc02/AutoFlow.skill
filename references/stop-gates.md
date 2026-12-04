@@ -50,7 +50,7 @@ Ask the user to approve the displayed batch or give concrete revision feedback p
 
 ## DELIVERY_STOP
 
-Activated after every managed workflow step is completed or skipped and no earlier STOP remains. Before asking for sign-off, show:
+所有节点完成或跳过、且没有前序审批阻塞后才开启。把审阅记录写到 `.autoflow/config/delivery_review.json`，不要放 `submit/`。先执行 `review --gate delivery`；只有 `ready_for_decision: true` 才发签收卡，否则先按 `validation_errors` 修正，暂停结案。送审时展示：
 
 - Final deliverable inventory with clickable absolute paths.
 - Requirement-to-artifact mapping and whether every required item passed.

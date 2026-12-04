@@ -14,9 +14,7 @@ autoflow/
 ├── references/              # workflow contracts, gates, acceptance rules
 ├── recipes/                 # reusable DAG templates
 ├── examples/                # schema and plan examples
-├── tests/                   # unit and integration tests
-├── docs/                    # project documentation site
-└── evals/                   # skill evaluation prompts
+└── tests/                   # unit and integration tests
 ```
 
 Each user run remains outside the Skill source tree. A run is anchored to the

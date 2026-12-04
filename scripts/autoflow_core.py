@@ -13,6 +13,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from env_config import env_report, load_skill_env
 from image_request_context import request_time, request_username
@@ -25,6 +26,8 @@ RUN_LAYOUT_SCHEMA = "autoflow/run-layout/1.0"
 REQUIREMENT_MAP_SCHEMA = "autoflow/requirement-map/1.0"
 DELIVERY_REVIEW_SCHEMA = "autoflow/delivery-review/1.0"
 OFFICE_VALIDATION_SCHEMA = "autoflow/office-validation/1.0"
+CAPTURE_RECEIPT_SCHEMA = "autoflow/browser-capture/1.0"
+CAPTURE_ENTRYPOINT = "capture_frontend_screenshots.py"
 VIDEO_VALIDATION_SCHEMA = "autoflow/video-validation/1.0"
 PACKAGE_MANIFEST_SCHEMA = "autoflow/package-manifest/1.0"
 ENVIRONMENT_REPORT_SCHEMA = "autoflow/environment-report/1.0"
@@ -493,7 +496,7 @@ def _image_action_report(action: str, root: Path) -> dict[str, Any]:
             root / "scripts" / "generate_scientific_schematic.py",
             root / "scripts" / "validate_scientific_figure.py",
         ],
-        "capture": [root / "scripts" / "capture_frontend_screenshots.py"],
+        "capture": [root / "scripts" / CAPTURE_ENTRYPOINT],
         "diagram": [root / "scripts" / "generate_diagram_assets.py"],
         "chart": [
             root / "integrations" / "nature-figure" / "SKILL.md",
@@ -1052,6 +1055,12 @@ def validate_workflow_definition(workflow: dict[str, Any]) -> None:
                 )
         elif validator == "office_acceptance":
             raise AutoFlowError(f"Only office steps may use the office_acceptance validator: {step_id}")
+        if "word_improvement_exempt" in step:
+            reason = step["word_improvement_exempt"]
+            if (module, action, step.get("format")) != ("office", "edit", "word") or not isinstance(reason, str) or not reason.strip():
+                raise AutoFlowError(f"Step {step_id}: word_improvement_exempt requires a reason on an office.edit Word step")
+        if module == "image" and "capture" in step_actions(step) and "image.assets" not in outputs:
+            raise AutoFlowError(f"Browser capture step {step_id} must declare image.assets")
         if module == "task" and action == "build":
             required_build_outputs = {"project.source", "task.result", "task.environment"}
             if not required_build_outputs.issubset(outputs):
@@ -1235,6 +1244,7 @@ def validate_requirement_map(
     if not isinstance(figures, list):
         raise AutoFlowError("requirement_map.json.planned_figures must be an array")
     figure_ids: set[str] = set()
+    capture_ids: set[tuple[str, str]] = set()
     for index, figure in enumerate(figures, start=1):
         if not isinstance(figure, dict):
             raise AutoFlowError(f"Planned figure {index} must be an object")
@@ -1256,10 +1266,24 @@ def validate_requirement_map(
                 raise AutoFlowError(f"Planned figure {figure_id}: terminal_os requires scene=terminal")
         elif scene is not None or terminal_os is not None:
             raise AutoFlowError(f"Planned figure {figure_id} declares an AI scene but its route is not 'ai'")
-        figure_step_id(figure, workflow)
+        producer = figure_step_id(figure, workflow)
+        if route == "capture":
+            capture_id = (producer, figure_id.casefold())
+            if not valid_capture_id(figure.get("id")) or capture_id in capture_ids:
+                raise AutoFlowError(f"Browser capture figure {figure_id} must have a distinct file-safe id")
+            capture_ids.add(capture_id)
+            if not isinstance(figure.get("source"), str) or not figure["source"].strip():
+                raise AutoFlowError(f"Browser capture figure {figure_id} must describe the operation and expected state in source")
+            if "expect_visible" in figure and not valid_capture_assertions(figure["expect_visible"]):
+                raise AutoFlowError(f"Browser capture figure {figure_id} has invalid expect_visible assertions")
         mapped = figure.get("requirement_ids")
         if not isinstance(mapped, list) or not mapped or not set(mapped).issubset(seen):
             raise AutoFlowError(f"Planned figure {figure_id} must map to known requirement_ids")
+
+    for step in workflow["steps"]:
+        if step.get("module") == "image" and "capture" in step_actions(step) and not step.get("optional"):
+            if not any(producer == step["id"] for producer, _ in capture_ids):
+                raise AutoFlowError(f"Browser capture step {step['id']} requires planned_figures")
 
     if for_delivery:
         if data.get("status") != "verified":
@@ -1300,6 +1324,8 @@ def validate_delivery_review(
     if not isinstance(results, list):
         raise AutoFlowError("delivery_review.json.requirement_results must be an array")
     by_requirement = {str(item.get("id", "")): item for item in results if isinstance(item, dict)}
+    if len(by_requirement) != len(results):
+        raise AutoFlowError("delivery_review.json must review each requirement exactly once")
     if set(by_requirement) != required_ids:
         missing = sorted(required_ids - set(by_requirement))
         extra = sorted(set(by_requirement) - required_ids)
@@ -1323,12 +1349,26 @@ def validate_delivery_review(
     artifact_results = data.get("artifact_results")
     if not isinstance(artifact_results, list):
         raise AutoFlowError("delivery_review.json.artifact_results must be an array")
-    reviewed_artifacts = {str(item.get("id", "")) for item in artifact_results if isinstance(item, dict)}
-    if reviewed_artifacts != manifest_ids:
-        raise AutoFlowError("delivery_review.json must review every registered artifact exactly once")
+    producers: dict[str, set[str]] = {}
+    for item in manifest.get("artifacts", []):
+        producers.setdefault(item["id"], set()).add(item["producer"])
+    remaining = {(artifact_id, producer) for artifact_id, group in producers.items() for producer in group}
     for item in artifact_results:
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str):
+            raise AutoFlowError("delivery_review.json artifact result must name a registered artifact ID")
+        artifact_id = item["id"]
+        group = producers.get(artifact_id, set())
+        if "producer" not in item and len(group) > 1:
+            raise AutoFlowError(f"Delivery artifact {artifact_id} requires producer to distinguish shared IDs")
+        producer = item.get("producer", next(iter(group), ""))
+        if not isinstance(producer, str) or (artifact_id, producer) not in remaining:
+            raise AutoFlowError(f"Delivery artifact {artifact_id} has an unknown or duplicate producer result")
+        remaining.remove((artifact_id, producer))
         if item.get("present") is not True or item.get("correct") is not True:
-            raise AutoFlowError(f"Delivery artifact {item.get('id')} is not present and correct")
+            raise AutoFlowError(f"Delivery artifact {producer}::{artifact_id} is not present and correct")
+    if remaining:
+        missing = ", ".join(f"{producer}::{artifact_id}" for artifact_id, producer in sorted(remaining))
+        raise AutoFlowError(f"delivery_review.json is missing artifact results: {missing}")
     return data
 
 
@@ -1378,7 +1418,13 @@ def _artifact_type(path: Path) -> str:
     }.get(suffix, "file")
 
 
-def validate_office_acceptance(artifacts: dict[str, Path]) -> None:
+def requires_word_improvement(step: dict[str, Any]) -> bool:
+    reason = step.get("word_improvement_exempt")
+    mechanical_edit = step.get("action") == "edit" and isinstance(reason, str) and bool(reason.strip())
+    return step.get("module") == "office" and step.get("format") == "word" and not mechanical_edit
+
+
+def validate_office_acceptance(artifacts: dict[str, Path], *, require_word_improvement: bool = False) -> None:
     document = artifacts.get("office.document")
     report_path = artifacts.get("office.validation")
     if not document or not document.is_file() or document.suffix.lower() not in {".docx", ".pptx", ".xlsx"}:
@@ -1400,15 +1446,20 @@ def validate_office_acceptance(artifacts: dict[str, Path]) -> None:
     checks = report.get("checks")
     if not isinstance(checks, list) or not checks:
         raise AutoFlowError("office.validation must contain non-empty checks")
-    # 只有 status="failed" 才是阻断项；status="info" 是给 Agent 复核的提示线索（判断类规则 R1–R8），
-    # 不构成交付失败。缺 status 或非 dict 的畸形条目仍视为失败。
+    # info 仅为复核线索；失败、缺失或格式不合法的验收项不可放行。
     failed = [
-        str(item.get("name", "unnamed"))
+        str(item.get("name", "unnamed")) if isinstance(item, dict) else "invalid check"
         for item in checks
-        if not isinstance(item, dict) or item.get("status") == "failed"
+        if not isinstance(item, dict) or item.get("status") not in ("passed", "info")
     ]
     if failed:
         raise AutoFlowError("office.validation has failed checks: " + ", ".join(failed))
+    if require_word_improvement and not any(
+        item.get("name") == "word_improvement_review" and item.get("status") == "passed"
+        and isinstance(item.get("evidence"), str) and item["evidence"].strip()
+        for item in checks
+    ):
+        raise AutoFlowError("Word requires a passed word_improvement_review from validate_office.py (see improve.md)")
 
 
 def validate_video_acceptance(artifacts: dict[str, Path]) -> None:
@@ -1796,11 +1847,79 @@ def _refresh_delivery(workflow: dict[str, Any], state: dict[str, Any]) -> None:
 def figure_step_id(figure: dict[str, Any], workflow: dict[str, Any]) -> str:
     candidates = [s["id"] for s in workflow["steps"] if s.get("module") == "image"
                   and figure["route"] in step_actions(s)
-                  and (figure.get("scene") not in {"terminal", "vmware"} or "image.assets" in s.get("outputs", []))]
+                  and (not (figure["route"] == "capture" or figure.get("scene") in {"terminal", "vmware"})
+                       or "image.assets" in s.get("outputs", []))]
     selected = figure.get("step_id", candidates[0] if len(candidates) == 1 else None)
     if selected not in candidates:
         raise AutoFlowError(f"Planned figure {figure['id']} must map to an image.{figure['route']} step via step_id")
     return selected
+
+
+def valid_capture_id(value: Any) -> bool:
+    return (isinstance(value, str) and re.fullmatch(r"[\w-]{1,100}", value) is not None
+            and re.fullmatch(r"(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])", value, re.I) is None)
+
+
+def valid_capture_assertions(value: Any) -> bool:
+    return isinstance(value, list) and bool(value) and all(isinstance(x, str) and x.strip() for x in value)
+
+
+def planned_capture_figures(workflow: dict[str, Any], step: dict[str, Any], requirement_map: Path) -> dict[str, Any]:
+    return {f["id"]: f for f in load_json(requirement_map).get("planned_figures", [])
+            if f.get("route") == "capture" and figure_step_id(f, workflow) == step["id"]}
+
+
+def validate_capture_batch(workflow: dict[str, Any], step: dict[str, Any], requirement_map: Path,
+                           artifacts: dict[str, Path], revision: int) -> None:
+    if step.get("module") != "image" or "capture" not in step_actions(step):
+        return
+    planned = planned_capture_figures(workflow, step, requirement_map)
+    if not planned:
+        raise AutoFlowError(f"Browser capture step {step['id']} requires planned_figures")
+    root = artifacts.get("image.assets")
+    if root is None or not root.is_dir():
+        raise AutoFlowError("Browser capture requires an image.assets directory")
+    root = root.resolve()
+
+    from PIL import Image
+
+    for figure_id, figure in planned.items():
+        if not valid_capture_id(figure_id):
+            raise AutoFlowError(f"Browser capture figure {figure_id} must have a file-safe id")
+        receipt = root / f"{figure_id}.capture.json"
+        if not receipt.is_file() or receipt.is_symlink():
+            raise AutoFlowError(f"Browser capture figure {figure_id} is missing its AutoFlow receipt: {receipt}")
+        record = load_json(receipt)
+        file = root / f"{figure_id}.png"
+        expected = {"$schema": CAPTURE_RECEIPT_SCHEMA, "backend": CAPTURE_ENTRYPOINT,
+                    "workflow_id": workflow["workflow_id"], "step_id": step["id"], "revision": revision,
+                    "figure_id": figure_id, "file": file.name}
+        for key, value in expected.items():
+            actual = record.get(key)
+            if type(actual) is not type(value) or actual != value:
+                raise AutoFlowError(f"Browser capture figure {figure_id}: receipt {key} does not match this run")
+        if not file.is_file() or file.is_symlink() or record.get("sha256") != _hash_file(file):
+            raise AutoFlowError(f"Browser capture figure {figure_id}: missing PNG or hash mismatch")
+        assertions = record.get("expect_visible")
+        if not valid_capture_assertions(assertions) or not set(figure.get("expect_visible", [])).issubset(assertions):
+            raise AutoFlowError(f"Browser capture figure {figure_id}: missing planned final-state assertions")
+        if record.get("scope") not in ("viewport", "selector", "page"):
+            raise AutoFlowError(f"Browser capture figure {figure_id}: invalid capture scope")
+        if record["scope"] == "selector" and not (isinstance(record.get("selector"), str) and record["selector"].strip()):
+            raise AutoFlowError(f"Browser capture figure {figure_id}: missing capture selector")
+        try:
+            url = urlsplit(record.get("url", ""))
+            captured_at = datetime.fromisoformat(record.get("capture_time", "").replace("Z", "+00:00"))
+            if url.scheme not in {"http", "https"} or not url.hostname or url.username is not None or url.query or url.fragment:
+                raise ValueError("expected an HTTP(S) page URL without credentials, query or fragment")
+            if captured_at.utcoffset() is None:
+                raise ValueError("capture_time must include a time zone")
+            with Image.open(file) as image:
+                if image.format != "PNG" or list(image.size) != record.get("pixels"):
+                    raise ValueError("PNG dimensions do not match the receipt")
+                image.verify()
+        except (AttributeError, TypeError, OSError, ValueError, SyntaxError, Image.DecompressionBombError) as exc:
+            raise AutoFlowError(f"Browser capture figure {figure_id}: invalid receipt or PNG ({exc})") from exc
 
 
 def validate_terminal_batch(workflow: dict[str, Any], step: dict[str, Any], requirement_map: Path,
@@ -1985,12 +2104,13 @@ def transition_step(
         if step.get("module") == "task" and step.get("action") == "build":
             validate_build_completion(artifacts, paths["source_plan"])
         if step.get("validator") == "office_acceptance":
-            validate_office_acceptance(artifacts)
+            validate_office_acceptance(artifacts, require_word_improvement=requires_word_improvement(step))
         if step.get("validator") == "video_acceptance":
             validate_video_acceptance(artifacts)
         if step.get("validator") == "package_acceptance":
             validate_package_acceptance(artifacts, paths["submit"])
         validate_unpacked_final_locations(workflow, step, artifacts, paths["submit"])
+        validate_capture_batch(workflow, step, paths["requirement_map"], artifacts, state["steps"][step_id]["revision"])
         validate_terminal_batch(workflow, step, paths["requirement_map"], artifacts)
         register_step_artifacts(workflow, manifest, step, artifacts)
     elif artifacts:
@@ -2197,6 +2317,34 @@ def _refresh_manifest_artifact(manifest: dict[str, Any], artifact_id: str) -> No
     manifest["updated_at"] = utc_now()
 
 
+def validate_delivery_signoff(
+    workflow: dict[str, Any], state: dict[str, Any], manifest: dict[str, Any], paths: dict[str, Path]
+) -> None:
+    if not all(item["status"] in {"completed", "skipped"} for item in state["steps"].values()):
+        raise AutoFlowError("DELIVERY_STOP cannot be approved before all steps complete")
+    if _active_blocking_gate(state):
+        raise AutoFlowError("DELIVERY_STOP cannot be approved while a previous gate is active")
+    misplaced = paths["submit"] / "delivery_review.json"
+    if misplaced.exists() or misplaced.is_symlink():
+        raise AutoFlowError(f"Control file is not a deliverable: prepare {paths['delivery_review']} instead of {misplaced}")
+    requirement_map = validate_requirement_map(paths["requirement_map"], workflow, manifest=manifest, for_delivery=True)
+    outputs_by_step: dict[str, dict[str, Path]] = {}
+    for item in manifest.get("artifacts", []):
+        outputs_by_step.setdefault(item["producer"], {})[item["id"]] = Path(item["path"])
+    for step in workflow["steps"]:
+        step_state = state["steps"][step["id"]]
+        if step_state["status"] != "completed":
+            continue
+        artifacts = outputs_by_step.get(step["id"], {})
+        validate_capture_batch(workflow, step, paths["requirement_map"], artifacts, step_state["revision"])
+        if requires_word_improvement(step):
+            validate_office_acceptance(artifacts, require_word_improvement=True)
+    try:
+        validate_delivery_review(paths["delivery_review"], workflow, manifest, requirement_map)
+    except AutoFlowError as exc:
+        raise AutoFlowError(f"{paths['delivery_review']}: {exc}") from exc
+
+
 def approve_gate(
     workflow: dict[str, Any], state: dict[str, Any], manifest: dict[str, Any], paths: dict[str, Path], gate_name: str, note: str
 ) -> None:
@@ -2230,15 +2378,10 @@ def approve_gate(
             {"id": item["id"], "sha256": item["sha256"]} for item in visual_artifacts
         ]
     elif gate_name == "delivery":
-        if not all(item["status"] in {"completed", "skipped"} for item in state["steps"].values()):
-            raise AutoFlowError("DELIVERY_STOP cannot be approved before all steps complete")
+        validate_delivery_signoff(workflow, state, manifest, paths)
         artifact_errors = _validate_artifacts(manifest)
         if artifact_errors:
             raise AutoFlowError("Delivery artifact validation failed: " + "; ".join(artifact_errors))
-        requirement_map = validate_requirement_map(
-            paths["requirement_map"], workflow, manifest=manifest, for_delivery=True
-        )
-        validate_delivery_review(paths["delivery_review"], workflow, manifest, requirement_map)
 
     _set_gate(state, gate_name, "approved", note.strip(), False)
     if gate_name == "delivery":
@@ -2324,11 +2467,12 @@ def validate_run(
             errors.append(f"Invalid status for gate {gate_name}: {gate.get('status')}")
     errors.extend(_validate_artifacts(manifest, deep=deep))
 
-    manifest_ids = set(_manifest_map(manifest))
+    registered = {(item.get("producer"), item.get("id")) for item in manifest.get("artifacts", [])}
     by_id = _step_map(workflow) if workflow.get("steps") else {}
     for step_id, item in state.get("steps", {}).items():
         if item.get("status") == "completed" and step_id in by_id:
-            missing = set(by_id[step_id].get("outputs", [])) - manifest_ids
+            missing = [artifact_id for artifact_id in by_id[step_id].get("outputs", [])
+                       if (step_id, artifact_id) not in registered]
             if missing:
                 errors.append(f"Completed step {step_id} is missing artifacts: {', '.join(sorted(missing))}")
     try:
@@ -2486,6 +2630,17 @@ def route_for_workflow(
             [str((root / "modules" / "office.md").resolve()), str(module_file)]
             if step.get("module") == "office" else [str(module_file)]
         )
+        word_improvement = requires_word_improvement(step)
+        if word_improvement:
+            module_files.append(str(module_file.with_name("improve.md")))
+        capture = (
+            {
+                "entrypoint": str(root / "scripts" / CAPTURE_ENTRYPOINT),
+                "allow_backend_substitution": False,
+                "receipt_required": workflow.get("recipe") != "direct",
+            }
+            if step["module"] == "image" and "capture" in step_actions(step) else None
+        )
         action_docs = {}
         for action in step_actions(step):
             anchor = ACTION_DOC_SECTIONS.get(step["module"], {}).get(action)
@@ -2502,6 +2657,8 @@ def route_for_workflow(
                 "module_file": str(module_file),
                 "module_files": module_files,
                 "action_docs": action_docs,
+                **({"capture": capture} if capture is not None else {}),
+                **({"word_improvement_required": word_improvement} if step.get("format") == "word" else {}),
                 "skill_names": names,
                 "skill_files": [
                     impeccable.get("skill_file", "")
@@ -2572,6 +2729,8 @@ def gate_review_packet(
                             "needs": step.get("needs", []),
                             "inputs": step.get("inputs", []),
                             "outputs": step.get("outputs", []),
+                            **({"word_improvement_exempt": step["word_improvement_exempt"]}
+                               if step.get("word_improvement_exempt") else {}),
                         }
                         for step in workflow.get("steps", [])
                     ],
@@ -2666,8 +2825,20 @@ def gate_review_packet(
         return packet
 
     validation_errors = validate_run(workflow, state, manifest, paths, deep=True)
-    requirement_map = load_json(paths["requirement_map"])
-    delivery_review = load_json(paths["delivery_review"])
+    try:
+        validate_delivery_signoff(workflow, state, manifest, paths)
+    except AutoFlowError as exc:
+        validation_errors.append(str(exc))
+    try:
+        requirement_map = load_json(paths["requirement_map"])
+    except AutoFlowError:
+        requirement_map = {}  # validate_run 已报告错误。
+    try:
+        delivery_review = load_json(paths["delivery_review"])
+    except AutoFlowError as exc:
+        if not any(str(paths["delivery_review"]) in error for error in validation_errors):
+            validation_errors.append(str(exc))
+        delivery_review = {}
     packet.update(
         {
             "title": "Final delivery review",
@@ -2677,15 +2848,16 @@ def gate_review_packet(
             "issues_found": delivery_review.get("issues_found", []),
             "overall_pass": delivery_review.get("overall_pass", False),
             "validation_errors": validation_errors,
-            "ready_for_decision": not validation_errors and delivery_review.get("overall_pass", False),
+            "ready_for_decision": not validation_errors,
             "review_file": str(paths["delivery_review"].resolve()),
             "supporting_files": [
                 str(paths["manifest"].resolve()),
                 str(paths["requirement_map"].resolve()),
             ],
             "required_requirement_ids": [
-                item.get("id", "") for item in requirement_map.get("requirements", []) if item.get("required")
-            ],
+                item.get("id", "") for item in (requirement_map.get("requirements") or [])
+                if isinstance(item, dict) and item.get("required")
+            ] if isinstance(requirement_map.get("requirements"), list) else [],
             "required_display": [
                 "final deliverable list with absolute paths",
                 "requirement-to-artifact mapping",

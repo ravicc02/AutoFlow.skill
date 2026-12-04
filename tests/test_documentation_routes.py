@@ -89,9 +89,9 @@ class DocumentationRouteTests(unittest.TestCase):
 
     def test_local_links_and_anchors_resolve(self):
         documents = list(ROOT.glob("*.md"))
-        for folder in ("modules", "references", "docs", "examples", "display", "integrations", ".github", "web"):
+        for folder in ("modules", "references", "examples", "display", "integrations", ".github", "web"):
             documents.extend((ROOT / folder).rglob("*.md"))
-        documents += [ROOT / "docs" / "index.html", ROOT / "web" / "index.html"]
+        documents.append(ROOT / "web" / "index.html")
         for document in documents:
             for target in targets(document):
                 url = urlsplit(target)
@@ -100,8 +100,8 @@ class DocumentationRouteTests(unittest.TestCase):
                 with self.subTest(document=document.relative_to(ROOT), target=target):
                     raw_path = unquote(url.path)
                     base = document.parent
-                    if raw_path.startswith("/") and document.relative_to(ROOT).parts[0] in {"web", "docs"}:
-                        base = ROOT / document.relative_to(ROOT).parts[0]
+                    if raw_path.startswith("/") and document.relative_to(ROOT).parts[0] == "web":
+                        base = ROOT / "web"
                         raw_path = raw_path.lstrip("/")
                     path = (base / raw_path).resolve() if raw_path else document
                     self.assertTrue(path.exists(), f"链接目标不存在：{path}")
@@ -113,8 +113,13 @@ class DocumentationRouteTests(unittest.TestCase):
         module_files = [ROOT / "modules" / f"{module}.md"]
         if format_name:
             module_files.append(ROOT / "modules" / "office" / f"{format_name}.md")
+        primary = module_files[-1]
+        if format_name == "word":
+            module_files.append(ROOT / "modules" / "office" / "improve.md")
         self.assertEqual(route["module_files"], [str(path) for path in module_files])
-        self.assertEqual(route["module_file"], str(module_files[-1]))
+        self.assertEqual(route["module_file"], str(primary))
+        for path in module_files:
+            self.assert_document(str(path))
         self.assertEqual(route["action"], action)
         expected_anchors = {
             "execute": "实操与取证", "build": "开发与选源",
@@ -124,7 +129,7 @@ class DocumentationRouteTests(unittest.TestCase):
         }
         for route_action in route["actions"]:
             anchor = "actions" if module == "video" else "" if module == "office" else expected_anchors[route_action]
-            expected = str(module_files[-1]) + (f"#{anchor}" if anchor else "")
+            expected = str(primary) + (f"#{anchor}" if anchor else "")
             self.assertEqual(route["action_docs"][route_action], expected)
             self.assert_document(expected)
 
@@ -140,6 +145,19 @@ class DocumentationRouteTests(unittest.TestCase):
                             self.assertFalse(result["workflow_files_created"])
                             self.assertEqual(result["stop_gates"], [])
                             self.assert_route(result, module, action, format_name)
+
+    def test_capture_route_exposes_the_only_entrypoint_in_both_modes(self):
+        policy = ROOT / "scripts" / "capture_frontend_screenshots.py"
+        backend = {"image": {"actions": {"capture": {"status": "available", "files": [str(policy)]}}}}
+        step = {"id": "pages", "module": "image", "action": "capture"}
+        with patch("autoflow_core.workflow_capabilities", return_value=backend):
+            direct = route_for_direct("image", "capture")
+        managed = route_for_workflow({"steps": [step], "capabilities": backend}, {}, "pages")
+        for route in (direct, managed):
+            self.assertEqual(route["capture"]["entrypoint"], str(policy))
+            self.assertFalse(route["capture"]["allow_backend_substitution"])
+        self.assertFalse(direct["capture"]["receipt_required"])
+        self.assertTrue(managed["capture"]["receipt_required"])
 
     def test_every_recipe_has_only_its_own_steps_and_routes_to_exact_docs(self):
         # 对照配方的初始动作、直接依赖和后置审批，不把可选素材当必需。

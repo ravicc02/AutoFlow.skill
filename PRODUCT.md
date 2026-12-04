@@ -12,7 +12,6 @@ AutoFlow 在 Agent 中按需求编排可验证的成果：实操先在获授权�
 ## Surfaces
 
 - GitHub 仓库 README（双语）。
-- GitHub Pages 落地页（[本地入口](docs/index.html)，[线上站点](https://ravicc02.github.io/AutoFlow.skill/)）：中文为主，展示真实产出物（Word 渲染页、截图、图表、diagram），引导访客到 GitHub 安装。
 
 ## Register
 

@@ -35,7 +35,7 @@ display/word/render/filled-zh-*.png
 display/word/render/filled-en-3.png
 display/ppt/
 display/word/filled-chinese.docx
-# Internal working notes; docs/ is published to Pages in full.
-docs/notes/
-# Local-only supplement config.
+# Local-only supplement config and receipts with machine-specific paths.
 examples/prompt_config.supplement.json
+examples/image_generation_report.json
+display/images/diagram/diagram_generation_report.json

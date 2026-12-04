@@ -17,15 +17,6 @@ from office_engine import reusable_report, validation_cache_key  # noqa: E402
 
 
 class EvaluationContractTests(unittest.TestCase):
-    def test_eval_prompts_are_valid_utf8_chinese(self) -> None:
-        payload = json.loads((ROOT / "evals" / "evals.json").read_text(encoding="utf-8"))
-        self.assertEqual([item["id"] for item in payload["evals"]], [1, 2, 3, 4, 5])
-        for item in payload["evals"]:
-            prompt = item["prompt"]
-            self.assertNotIn("\ufffd", prompt)
-            self.assertTrue(any("\u4e00" <= char <= "\u9fff" for char in prompt), prompt)
-            self.assertGreaterEqual(len(item.get("assertions", [])), 3)
-
     def test_checkpoint_pass_is_not_full_test_pass(self) -> None:
         workflow = {
             "workflow_id": "wf-eval",

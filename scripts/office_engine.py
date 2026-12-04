@@ -139,6 +139,8 @@ def _cli_json(result: subprocess.CompletedProcess[str], step: str) -> dict:
     except json.JSONDecodeError:
         details = "\n".join(part for part in (result.stdout.strip(), result.stderr.strip()) if part)
         return {"ok": False, "error": f"officecli {step} returned invalid JSON: {details[:2000]}"}
+    if not isinstance(payload, dict):
+        return {"ok": False, "error": f"officecli {step} must return a JSON object"}
     return {"ok": result.returncode == 0, "payload": payload}
 
 
@@ -149,12 +151,13 @@ def engine_checks(exe: str, document: Path, format_name: str) -> list[dict]:
     schema_result = run_officecli(exe, ["validate", str(document), "--json"])
     schema = _cli_json(schema_result, "validate")
     payload = schema.get("payload") or {}
-    data_text = payload.get("data") if isinstance(payload.get("data"), str) else ""
-    schema_passed = (
-        schema["ok"]
-        and payload.get("success") is True
-        and "no errors" in str(data_text).casefold()
-    )
+    data = payload.get("data")
+    if isinstance(data, dict):
+        count = data.get("count")
+        no_errors = type(count) is int and count == 0 and data.get("errors") == []
+    else:
+        no_errors = isinstance(data, str) and "no errors" in data.casefold()
+    schema_passed = schema["ok"] and payload.get("success") is True and no_errors
     if schema_passed:
         checks.append({"name": "openxml_schema", "status": "passed", "evidence": "officecli validate passed"})
     else:

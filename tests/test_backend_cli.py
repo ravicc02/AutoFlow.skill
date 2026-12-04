@@ -5,9 +5,35 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+from office_engine import engine_checks
+
+
+class OfficeEngineResponseTests(unittest.TestCase):
+    def test_schema_validation_accepts_legacy_and_structured_zero_errors(self):
+        cases = (
+            (0, {"success": True, "data": "No errors found."}, "passed"),
+            (0, {"success": True, "data": {"count": 0, "errors": []}}, "passed"),
+            (0, {"success": True, "data": {"count": 0, "errors": ["broken XML"]}}, "failed"),
+            (0, {"success": True, "data": {"count": 1, "errors": []}}, "failed"),
+            (0, {"success": True, "data": {"count": False, "errors": []}}, "failed"),
+            (0, {"success": True, "data": {"count": 0}}, "failed"),
+            (1, {"success": True, "data": {"count": 0, "errors": []}}, "failed"),
+            (0, {"success": False, "data": {"count": 0, "errors": []}}, "failed"),
+            (0, ["invalid envelope"], "failed"),
+        )
+        for returncode, payload, expected in cases:
+            with self.subTest(returncode=returncode, payload=payload):
+                schema = subprocess.CompletedProcess([], returncode, json.dumps(payload), "")
+                issues = subprocess.CompletedProcess([], 0, '{"success":true,"data":{"issues":[]}}', "")
+                with patch("office_engine.run_officecli", side_effect=[schema, issues]):
+                    checks = engine_checks("officecli", Path("report.docx"), "word")
+                self.assertEqual(checks[0]["status"], expected)
 
 
 class BackendCliSmokeTests(unittest.TestCase):

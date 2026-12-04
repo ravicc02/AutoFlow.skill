@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 import zipfile
+from hashlib import sha256
 from pathlib import Path
 
 
@@ -124,6 +125,32 @@ class OfficeValidationTests(unittest.TestCase):
             check=False,
         )
         return result, json.loads(report_path.read_text(encoding="utf-8"))
+
+    def test_required_word_improvement_must_review_actual_final_text(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            template, document = root / "template.docx", root / "result.docx"
+            write_docx(template, paragraph("模板"))
+            excerpt = "我们把下单和扣库存放进同一个事务，避免只成功一半。"
+            write_docx(document, paragraph(excerpt))
+            plan = {"require_word_improvement": True, "require_visual_review": False}
+            good = {
+                "status": "passed", "document_sha256": sha256(document.read_bytes()).hexdigest(),
+                "examples": [{"location": "订单设计", "excerpt": excerpt, "reason": "说明设计取舍，而非机械加主语。"}],
+            }
+            for review, expected in (
+                (None, "failed"),
+                (dict(good, status="failed"), "failed"),
+                (dict(good, document_sha256="old"), "failed"),
+                (dict(good, examples=[]), "failed"),
+                (dict(good, examples=[dict(good["examples"][0], excerpt="未写进成稿")]), "failed"),
+                (good, "passed"),
+            ):
+                with self.subTest(review=review):
+                    result, report = self.run_validator(root, document, template, dict(plan, word_improvement_review=review))
+                    checks = {item["name"]: item["status"] for item in report["checks"]}
+                    self.assertEqual(checks["word_improvement_review"], expected)
+                    self.assertEqual(result.returncode == 0, expected == "passed")
 
     def strict_plan(self):
         return {

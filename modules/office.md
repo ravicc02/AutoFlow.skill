@@ -10,7 +10,7 @@
 | `ppt` | [PPT](office/ppt.md) | `officecli`。 |
 | `excel` | [Excel](office/excel.md) | `officecli`。 |
 
-直连和托管都先返回本页，再返回对应格式文档。用返回的后端说明；显式配置的工具不可用时不静默替换。所有格式均用 [officecli](../integrations/officecli/SKILL.md) 做公共校验和渲染。托管按已声明输入及适用审批取材；没有对应输入就不假定能消费其他节点的产物。
+直连和托管都先返回本页，再返回对应格式文档。Word 涉及正文时另读路由返回的 [improve.md](office/improve.md)。用返回的后端说明；显式配置的工具不可用时不静默替换。所有格式均用 [officecli](../integrations/officecli/SKILL.md) 做公共校验和渲染。托管按已声明输入及适用审批取材；没有对应输入就不假定能消费其他节点的产物。
 
 ## officecli 操作约束
 

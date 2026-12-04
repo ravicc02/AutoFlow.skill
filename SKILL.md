@@ -22,7 +22,7 @@ description: "编排实操、开发及多模块交付。实操先执行并留证
 | 模块动作 | 操作入口 |
 | --- | --- |
 | `task.research` / `build` / `compute` / `execute` | [任务模块](modules/task.md)，开发和实操走各自段落。 |
-| `image.ai` / `capture` / `diagram` / `chart` | [图像模块](modules/image.md)，按素材选择动作。 |
+| `image.ai` / `capture` / `diagram` / `chart` | [图像模块](modules/image.md)。真网页只用 `capture.entrypoint` 指定的内置采集脚本。 |
 | `office.create` / `edit` / `fill` | [Office 公共规则](modules/office.md#格式路由) → [Word](modules/office/word.md)／[PPT](modules/office/ppt.md)／[Excel](modules/office/excel.md)。 |
 | `video.analyze` / `record` / `create` / `process` | [视频模块](modules/video.md)。 |
 | `package.assemble` | [打包模块](modules/package.md)。 |
@@ -55,7 +55,7 @@ description: "编排实操、开发及多模块交付。实操先执行并留证
    - 若明确要求 `submit/` 只有一个 `.docx`，且 Word 是末端步骤，记录当前 CLI 的路径冲突，不发起执行审批；不删首验、不加 ZIP。
 3. **执行**：用 `next` 查就绪步骤，`route --step <ID> --json` 查本地入口；用 `transition --step <ID> --to running` 后调用真实后端。验收每个声明产物，用 `transition --step <ID> --to completed --artifact <产物ID>=<绝对路径>` 逐一登记。真实失败或缺外部输入分别标 `failed`、`blocked`，只有可选节点能 `skipped`。无写入冲突的就绪步骤可并行；没有通用 `run` 命令。
 4. **`SOURCE_STOP`／`VISUAL_STOP`**：有可用 GitHub 候选才展示并等用户选定，未选不得克隆；没有候选就记录搜索与从零实现理由。声明 `gate_after: visual` 的步骤完成后，展示实际成图、渲染页或视频，等用户批准对应产物；PPT 成稿不继承素材的批准。详情及审阅字段见[审批门](references/stop-gates.md)。
-5. **`DELIVERY_STOP`**：复核需求、证据、产物与验收。填 `delivery_review.json`、`validate`、`review --gate delivery`，展示文件、结果、已知限制和审阅路径。有包才做包的只读复验；不在 `submit/` 启动应用或运行测试。用户明确签收后 `approve --gate delivery`；读到 `run_state.json.status=completed` 才是完成。
+5. **`DELIVERY_STOP`**：复核需求、证据、产物与验收。填 `.autoflow/config/delivery_review.json`，执行 `validate` 和 `review --gate delivery`；仅在 `ready_for_decision: true` 时展示成果并请用户签收。有包才做只读复验；不在 `submit/` 启动应用或运行测试。明确签收后 `approve --gate delivery`；读到 `run_state.json.status=completed` 才算完成。
 
 上面的托管子命令均传 `--workflow <任务项目>/.autoflow/config/workflow.json`。`status` 查进度；输入未变时复用匹配的产物与验收，不把「继续」、取消或沉默当作批准。修改计划或已登记产物时，从最早受影响的步骤 `revise`，不要手改状态或哈希；已签收运行另开修订。故障处理见[反模式与修复](references/anti-patterns.md)。
 

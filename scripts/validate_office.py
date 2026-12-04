@@ -417,6 +417,30 @@ def review_passed(plan: dict, key: str) -> tuple[bool, str]:
     return review.get("status") == "passed" and bool(evidence), evidence or "No review evidence recorded"
 
 
+def word_improvement_review(plan: dict, paragraphs: list[dict], document_hash: str) -> tuple[bool, str]:
+    review = plan.get("word_improvement_review")
+    if not isinstance(review, dict) or review.get("status") != "passed":
+        return False, "尚未按 improve.md 完成成稿润色复核"
+    if review.get("document_sha256") != document_hash:
+        return False, "润色复核的 SHA-256 与当前 Word 不一致"
+    examples = review.get("examples")
+    if not isinstance(examples, list) or not examples:
+        return False, "润色复核缺少成稿原文、位置和判断依据"
+    texts = [" ".join(p["text"].split()) for p in paragraphs if p["text"]]
+    locations = []
+    for sample in examples:
+        if not isinstance(sample, dict) or any(
+            not isinstance(sample.get(key), str) or not sample[key].strip()
+            for key in ("location", "excerpt", "reason")
+        ):
+            return False, "每个润色样例都须记录 location、excerpt 和 reason"
+        excerpt = " ".join(sample["excerpt"].split())
+        if not any(excerpt in paragraph for paragraph in texts):
+            return False, f"成稿中找不到原文摘录：{sample['location']}"
+        locations.append(sample["location"])
+    return True, "已对照当前成稿核对：" + "、".join(locations)
+
+
 def validate(
     document: Path,
     format_name: str,
@@ -428,10 +452,14 @@ def validate(
         raise ValidationFailure(f"Unsupported office format: {format_name}")
     document_info = inspect(document, format_name)
     template_info = inspect(template, format_name) if template is not None else None
+    document_hash = sha256(document)
     checks: list[dict] = []
 
     if format_name == "word":
         full_text = document_info["full_text"]
+        if plan.get("require_word_improvement") is True:
+            passed, evidence = word_improvement_review(plan, document_info["paragraphs"], document_hash)
+            checks.append(check("word_improvement_review", passed, evidence))
         # 字面占位符（{{x}}、[TODO]、TBD、"请在此处填写"、目录域提示）是确定性结构问题，保留硬判。
         placeholder_hits = [pattern.pattern for pattern in PLACEHOLDER_PATTERNS if pattern.search(full_text)]
         checks.append(check("no_unresolved_placeholders", not placeholder_hits, f"matched={placeholder_hits or 'none'}"))
@@ -712,7 +740,7 @@ def validate(
         "format": format_name,
         "document": {
             "path": str(document.resolve()),
-            "sha256": sha256(document),
+            "sha256": document_hash,
             "size": document.stat().st_size,
         },
         "template": str(template.resolve()) if template else "",
