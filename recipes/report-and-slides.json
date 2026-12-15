@@ -5,7 +5,7 @@
     {
       "id": "word", "module": "office", "action": "create", "format": "word",
       "needs": [], "inputs": ["request"],
-      "outputs": ["office.document", "office.validation"], "validator": "office_acceptance"
+      "outputs": ["office.document", "office.validation", "improve.report"], "validator": "office_acceptance"
     },
     {
       "id": "ppt", "module": "office", "action": "create", "format": "ppt",

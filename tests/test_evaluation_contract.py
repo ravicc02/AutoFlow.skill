@@ -28,7 +28,7 @@ class EvaluationContractTests(unittest.TestCase):
                     "action": "fill",
                     "format": "word",
                     "optional": False,
-                    "outputs": ["office.document", "office.validation"],
+                    "outputs": ["office.document", "office.validation", "improve.report"],
                 }
             ],
         }
@@ -42,7 +42,7 @@ class EvaluationContractTests(unittest.TestCase):
                 "delivery": {"active": True, "status": "pending"},
             },
         }
-        manifest = {"artifacts": [{"id": "office.document"}, {"id": "office.validation"}]}
+        manifest = {"artifacts": [{"id": "office.document"}, {"id": "office.validation"}, {"id": "improve.report"}]}
         report = evaluation_summary(workflow, state, manifest, expected_gate="delivery")
         self.assertEqual(report["outcome"], "checkpoint_pass")
         self.assertTrue(report["artifact_execution_complete"])

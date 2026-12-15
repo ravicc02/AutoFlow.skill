@@ -31,7 +31,7 @@ from typing import Optional, List, Dict
 import requests
 
 from env_config import load_skill_env
-from image_request_context import LINUX_TERMINAL_RESOLUTION, TERMINAL_BASES, resolve_request_context, terminal_reference
+from image_request_context import resolve_request_context, terminal_reference
 from image_size import SIZE_MATRIX, resolve_batch_size
 
 if hasattr(sys.stdout, "reconfigure"):
@@ -213,7 +213,7 @@ def validate_structure(config: dict, config_dir: Path) -> dict:
                     })
                     all_pass = False
 
-            ref_path = None
+            platform = ref_path = None
             try:
                 platform, ref_path = terminal_reference(img, config_dir)
                 resolve_request_context(config, img, terminal=bool(platform))
@@ -260,12 +260,21 @@ def validate_structure(config: dict, config_dir: Path) -> dict:
                     })
                     all_pass = False
 
-            if "resolution" in img:
+            if "resolution" in img and platform == "linux":
+                if str(img["resolution"]).strip().lower() != "auto":
+                    checks.append({
+                        "rule": f"Layer 0 — Linux terminal requires native auto size: {prefix}",
+                        "result": "fail",
+                        "issue": "Linux terminal edits must use the upstream native size 'auto'.",
+                        "fix_suggestion": "Set resolution to 'auto'; Linux terminal edits do not use batch or per-image pixel presets.",
+                        "affected_field": f"{prefix}.resolution"
+                    })
+                    all_pass = False
+            elif "resolution" in img:
                 requested = img["resolution"]
                 if str(requested).strip().lower() == "auto":
                     batch_size = config.get("resolution", "4K")
-                    edit_size = LINUX_TERMINAL_RESOLUTION if ref_path == TERMINAL_BASES["linux"] else batch_size
-                    requested = config.get("edit_resolution", edit_size) if ref_path else batch_size
+                    requested = config.get("edit_resolution", batch_size) if ref_path else batch_size
                 try:
                     resolved, _ = resolve_batch_size(
                         requested,

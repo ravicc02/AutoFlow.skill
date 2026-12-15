@@ -185,30 +185,106 @@ class AutoFlowTestCase(unittest.TestCase):
         transition_step(workflow, state, manifest, paths, step_id, "running", "started", {})
         transition_step(workflow, state, manifest, paths, step_id, "completed", "verified", artifacts)
 
-    def make_office_artifacts(self, base=None, format_name="word"):
+    def make_office_artifacts(self, base=None, format_name="word", *, include_improve_report=True):
+        import zipfile
+
         base = Path(base) if base else self.root
         base.mkdir(parents=True, exist_ok=True)
         suffix = {"word": ".docx", "ppt": ".pptx", "excel": ".xlsx"}[format_name]
         document = base / f"result{suffix}"
-        document.write_text("minimal test document", encoding="utf-8")
+        review = None
+        artifacts = {"office.document": document}
+        if format_name == "word":
+            paragraphs = [
+                ("opening", "本报告说明本次交付的范围。", False),
+                ("result", "本次共完成 12 项检查，结果见图表。", False),
+                ("data", "结构统计：12 项检查，3 张表，2 张图。", False),
+                ("number", "统计数字为 12。", False),
+                ("number", "表格数量为 3。", False),
+                ("number", "图像数量为 2。", False),
+                ("figure", "图 1 内容为系统模块关系。", False),
+                ("drawing", "", True), ("caption", "图 1 系统模块结构", False),
+                ("figure", "图 2 内容为测试结果分布。", False),
+                ("drawing", "", True), ("caption", "图 2 测试结果分布", False),
+                ("revision", "正文已根据记录统一术语。", False),
+            ]
+            body = "".join(
+                f"<w:p><w:r><w:t>{text}</w:t></w:r>{'<w:r><w:drawing/></w:r>' if drawing else ''}</w:p>"
+                for _, text, drawing in paragraphs
+            )
+            content_types = ('<?xml version="1.0" encoding="UTF-8"?><Types '
+                             'xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+                             '<Default Extension="xml" ContentType="application/xml"/>'
+                             '<Override PartName="/word/document.xml" '
+                             'ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+                             '</Types>')
+            document_xml = ('<?xml version="1.0" encoding="UTF-8"?><w:document '
+                            'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                            f'<w:body>{body}<w:sectPr/></w:body></w:document>')
+            with zipfile.ZipFile(document, "w") as archive:
+                archive.writestr("[Content_Types].xml", content_types)
+                archive.writestr("word/document.xml", document_xml)
+            source = base / "source.docx"
+            with zipfile.ZipFile(source, "w") as archive:
+                archive.writestr("[Content_Types].xml", content_types)
+                archive.writestr("word/document.xml", document_xml.replace("本报告说明本次交付的范围。", "原始报告草稿"))
+            improve_report = base / "improve-report.json"
+            number_crosscheck = [
+                {"name": "检查项", "value": "12", "locations": ["结果段：12 项", "统计段：12 项"], "evidence_source": "run.log 第 12 项"},
+                {"name": "表格数量", "value": "3", "locations": ["统计段：3 张表"], "evidence_source": "report-tables.json 的表清单"},
+                {"name": "图像数量", "value": "2", "locations": ["统计段：2 张图"], "evidence_source": "成稿中的图 1、图 2"},
+            ]
+            figure_audit = [
+                {"figure": "图 1", "location": "图 1", "actual_content": "系统模块关系", "caption": "图 1 系统模块结构", "assessment": "画面与题注一致", "status": "passed"},
+                {"figure": "图 2", "location": "图 2", "actual_content": "测试结果分布", "caption": "图 2 测试结果分布", "assessment": "画面与题注一致", "status": "passed"},
+            ]
+            revisions = [{"location": "正文", "before": "原措辞", "after": "正文已根据记录统一术语。", "reason": "统一已记录术语"}]
+            terms = [{"term": "检查项", "variants": ["测试项"], "locations": ["结果段"]}]
+            improve_payload = {
+                "source_document_sha256": hash_path(source),
+                "polished_document_sha256": hash_path(document),
+                "revisions": revisions,
+                "term_table": terms,
+                "number_crosscheck": number_crosscheck,
+                "figure_audit": figure_audit,
+                "unresolved_items": [],
+            }
+            save_json(improve_report, improve_payload)
+            review = {
+                "status": "passed", "document_sha256": hash_path(document),
+                "source_document": str(source.resolve()), "improve_report": str(improve_report.resolve()),
+                "improve_report_sha256": hash_path(improve_report),
+                "examples": [
+                    {"location": "开头", "section": "opening", "excerpt": "本报告说明本次交付的范围。", "reason": "准确界定报告内容"},
+                    {"location": "结果", "section": "result", "excerpt": "本次共完成 12 项检查，结果见图表。", "reason": "数字与记录相符"},
+                    {"location": "本轮改动处", "section": "revision", "excerpt": "正文已根据记录统一术语。", "reason": "反映本轮术语调整"},
+                ],
+                "number_crosscheck": number_crosscheck,
+                "figure_audit": figure_audit,
+            }
+            if include_improve_report:
+                artifacts["improve.report"] = improve_report
+        else:
+            document.write_text("minimal test document", encoding="utf-8")
         report = base / "office-validation.json"
-        save_json(
-            report,
-            {
-                "$schema": "autoflow/office-validation/1.0",
-                "format": format_name,
-                "document": {
-                    "path": str(document.resolve()),
-                    "sha256": hash_path(document),
-                    "size": document.stat().st_size,
-                },
-                "checks": ([{"name": "test_validation", "status": "passed", "evidence": "fixture"}]
-                           + ([{"name": "word_improvement_review", "status": "passed", "evidence": "fixture"}]
-                              if format_name == "word" else [])),
-                "overall_pass": True,
+        validation = {
+            "$schema": "autoflow/office-validation/1.0",
+            "format": format_name,
+            "document": {
+                "path": str(document.resolve()),
+                "sha256": hash_path(document),
+                "size": document.stat().st_size,
             },
-        )
-        return {"office.document": document, "office.validation": report}
+            "checks": ([{"name": "test_validation", "status": "passed", "evidence": "fixture"}]
+                       + ([{"name": "word_improvement_review", "status": "passed", "evidence": "fixture"}]
+                          if format_name == "word" else [])),
+            "overall_pass": True,
+        }
+        if review is not None:
+            validation["word_improvement_review"] = review
+        save_json(report, validation)
+        artifacts["office.validation"] = report
+        return artifacts
 
     def test_managed_word_requires_improvement_review_before_completion(self):
         _, workflow, state, manifest, paths = self.init("document")
@@ -221,18 +297,41 @@ class AutoFlowTestCase(unittest.TestCase):
             transition_step(workflow, state, manifest, paths, "word", "completed", "", artifacts)
         self.assertFalse(manifest["artifacts"])
         report["checks"].append({"name": "word_improvement_review", "status": "passed", "evidence": "对照当前成稿复核"})
+        report["word_improvement_review"] = {
+            "status": "passed", "improve_report": "relative.json", "improve_report_sha256": "placeholder"
+        }
         save_json(artifacts["office.validation"], report)
+        with self.assertRaisesRegex(AutoFlowError, "improve_report"):
+            transition_step(workflow, state, manifest, paths, "word", "completed", "", artifacts)
+        self.assertFalse(manifest["artifacts"])
+        self.assertEqual(state["steps"]["word"]["status"], "running")
+        artifacts = self.make_office_artifacts(paths["submit"])
+        report = load_json(artifacts["office.validation"])
         transition_step(workflow, state, manifest, paths, "word", "completed", "", artifacts)
         self.assertEqual(state["steps"]["word"]["status"], "completed")
+        legacy_artifacts = self.make_office_artifacts(paths["submit"])
+        legacy_report = load_json(legacy_artifacts["office.validation"])
+        legacy_report["checks"] = [{"name": "first_person_review", "status": "info", "evidence": "advisory"}]
+        legacy_report.pop("word_improvement_review", None)
+        save_json(legacy_artifacts["office.validation"], legacy_report)
+        legacy_step = {**workflow["steps"][0], "outputs": ["office.document", "office.validation"]}
 
         # 旧版已登记、尚未签收的 Word 同样必须补齐润色复核。
-        report["checks"].pop()
-        save_json(artifacts["office.validation"], report)
-        register_step_artifacts(workflow, manifest, workflow["steps"][0], artifacts)
+        register_step_artifacts(workflow, manifest, legacy_step, {
+            "office.document": legacy_artifacts["office.document"],
+            "office.validation": legacy_artifacts["office.validation"],
+        })
         self.prepare_delivery_review(workflow, manifest, paths)
         packet = gate_review_packet(workflow, state, manifest, paths, "delivery")
         self.assertFalse(packet["ready_for_decision"])
         self.assertTrue(any("word_improvement_review" in error for error in packet["validation_errors"]))
+
+    def test_requires_word_improvement_excludes_improve_action_without_recursion(self):
+        from autoflow_core import requires_word_improvement
+
+        self.assertFalse(requires_word_improvement({"module": "office", "format": "word", "action": "improve"}))
+        self.assertTrue(requires_word_improvement({"module": "office", "format": "word", "action": "create"}))
+        self.assertFalse(requires_word_improvement({"module": "office", "format": "ppt", "action": "create"}))
 
     def test_only_word_edit_can_explicitly_exempt_mechanical_changes_from_polish(self):
         _, workflow, state, manifest, paths = self.init("document")
@@ -242,11 +341,14 @@ class AutoFlowTestCase(unittest.TestCase):
             validate_workflow_definition(workflow)
         step["action"] = "edit"
         validate_workflow_definition(workflow)
+        self.assertFalse(__import__("autoflow_core").requires_word_improvement(step))
         artifacts = self.make_office_artifacts(paths["submit"])
         report = load_json(artifacts["office.validation"])
         report["checks"] = report["checks"][:1]
+        report.pop("word_improvement_review", None)
         save_json(artifacts["office.validation"], report)
         self.complete_step(workflow, state, manifest, paths, "word", artifacts)
+        self.assertEqual(state["steps"]["word"]["status"], "completed")
 
     def test_capture_completion_rejects_missing_wrong_or_stale_official_receipts(self):
         from PIL import Image
@@ -364,7 +466,7 @@ class AutoFlowTestCase(unittest.TestCase):
         self.prepare_delivery_review(workflow, manifest, paths)
         review = gate_review_packet(workflow, state, manifest, paths, "delivery")
         self.assertEqual(review["gate"], "delivery")
-        self.assertEqual(len(review["artifacts"]), 2)
+        self.assertEqual(len(review["artifacts"]), 3)
         self.assertTrue(review["ready_for_decision"])
         self.assertEqual(review["validation_errors"], [])
         self.assertTrue(Path(review["review_file"]).is_absolute())
@@ -401,7 +503,8 @@ class AutoFlowTestCase(unittest.TestCase):
     def test_delivery_review_disambiguates_shared_word_and_ppt_artifact_ids(self):
         steps = [
             {"id": fmt, "module": "office", "action": "create", "format": fmt, "needs": [], "inputs": ["request"],
-             "outputs": ["office.document", "office.validation"], "validator": "office_acceptance"}
+             "outputs": ["office.document", "office.validation", *(["improve.report"] if fmt == "word" else [])],
+             "validator": "office_acceptance"}
             for fmt in ("word", "ppt")
         ]
         _, workflow, state, manifest, paths = self.init("custom", steps=steps)
@@ -411,7 +514,8 @@ class AutoFlowTestCase(unittest.TestCase):
         review_file = paths["delivery_review"]
         review = load_json(review_file)
         ambiguous = [dict(item) for item in review["artifact_results"]]
-        del ambiguous[0]["producer"]
+        shared_validation = next(item for item in ambiguous if item["id"] == "office.validation")
+        del shared_validation["producer"]
         save_json(review_file, dict(review, artifact_results=ambiguous))
         packet = gate_review_packet(workflow, state, manifest, paths, "delivery")
         self.assertFalse(packet["ready_for_decision"])
@@ -906,7 +1010,7 @@ class AutoFlowTestCase(unittest.TestCase):
                 "format": "word",
                 "needs": [],
                 "inputs": ["request"],
-                "outputs": ["office.document", "office.validation"],
+                "outputs": ["office.document", "office.validation", "improve.report"],
                 "validator": "office_acceptance",
             },
             {
@@ -942,7 +1046,7 @@ class AutoFlowTestCase(unittest.TestCase):
                 "format": "word",
                 "needs": [],
                 "inputs": ["request"],
-                "outputs": ["office.document", "office.validation"],
+                "outputs": ["office.document", "office.validation", "improve.report"],
                 "validator": "office_acceptance",
             },
             {
@@ -968,7 +1072,7 @@ class AutoFlowTestCase(unittest.TestCase):
                     "format": "word",
                     "needs": [],
                     "inputs": ["request"],
-                    "outputs": ["office.document", "office.validation"],
+                    "outputs": ["office.document", "office.validation", "improve.report"],
                     "validator": "office_acceptance",
                 },
                 {
@@ -999,12 +1103,17 @@ class AutoFlowTestCase(unittest.TestCase):
             document.write_bytes(b"docx-content")
             report = Path(td) / "validation.json"
             report.write_bytes(b"{}")
+            improve_report = Path(td) / "improve.json"
+            improve_report.write_text("{}", encoding="utf-8")
             register_step_artifacts(
-                workflow, manifest, step, {"office.document": document, "office.validation": report}
+                workflow, manifest, step, {
+                    "office.document": document, "office.validation": report, "improve.report": improve_report
+                }
             )
         records = {f"{item['producer']}::{item['id']}": item for item in manifest["artifacts"]}
         self.assertIn("package", records["word::office.document"]["consumers"])
         self.assertEqual(records["word::office.validation"]["consumers"], [])
+        self.assertEqual(records["word::improve.report"]["consumers"], [])
 
     def test_custom_dag_can_sync_before_plan_only(self):
         workflow_path = initialize_run(self.request, self.root / "sync", "custom")
@@ -1059,7 +1168,7 @@ class AutoFlowTestCase(unittest.TestCase):
                 "format": "word",
                 "needs": [],
                 "inputs": ["request"],
-                "outputs": ["office.document", "office.validation"],
+                "outputs": ["office.document", "office.validation", "improve.report"],
                 "validator": "office_acceptance",
             },
             {

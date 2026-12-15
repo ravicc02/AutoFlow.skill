@@ -38,7 +38,7 @@ Ask the user to select a rank, reject all candidates, or request another search.
 
 ## VISUAL_STOP
 
-托管流程中，声明了视觉审批的步骤完成后开启此门。图像默认整批自查后送审；只有获批计划明确要求选风格，才单独展示可入稿首图。空底板或失败预览不得送审。若卡片取消或收到「继续」，先查状态：仍在制作则复用输入未变且已自查的成图；已待审则重新展示该批次，不代为批准。审批前展示：
+托管流程中，声明了视觉审批的步骤完成后开启此门。常规视觉产物按计划完成自查后送审。若用户要求先审阅样例或阶段成果，再决定是否扩大范围，应在 `PLAN_STOP` 将阶段拆成有依赖的步骤，并用 `gate_after: "visual"` 阻挡下游工作；各阶段使用不同输出 ID，后续阶段完成后按需重新送审。未批准的阶段不得触发其下游步骤。若现有 DAG 无法表达该顺序，先修订计划。空白、失败或未完成的预览不得送审。若卡片取消或收到「继续」，先查状态：仍在制作则复用输入未变且已自查的产物；已待审则重新展示该批次，不代为批准。审批前展示：
 
 - The actual new images, rendered slides, or sampled video frames—not filenames alone.
 - Each artifact's purpose and downstream use.
@@ -46,7 +46,7 @@ Ask the user to select a rank, reject all candidates, or request another search.
 - Validation results, visible issues, and what changed since the previous review.
 - The exact visual decision required from the user.
 
-Ask the user to approve the displayed batch or give concrete revision feedback per artifact. Approval applies only to the current artifact hashes; completing or revising another visual artifact activates a new review. Downstream consumers remain blocked until approval.
+Ask the user to approve the displayed artifacts or give concrete revision feedback. Approval applies only to the displayed artifact hashes, settings, and scope stated in the review packet. If the user selects or changes only one property, record only that decision; do not infer acceptance, authorization for unshown work, or permission to expand scope. A sample or stage approval permits downstream work only when that dependency and its conditional authorization were declared in the approved plan. If the response leaves a material decision unresolved, ask a focused follow-up before proceeding. Changes to approved inputs, route, acceptance criteria, or scope require plan revision and renewed approval. Completing or revising another visual artifact activates a new review. Downstream consumers remain blocked until approval.
 
 ## DELIVERY_STOP
 

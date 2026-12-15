@@ -65,7 +65,7 @@ local anti-pattern detection to the bundled Impeccable adapter. A selector is
 a capability requirement, not permission to silently substitute another
 external tool.
 
-`needs` 控制顺序；`inputs` 和 `outputs` 声明产物 ID。`request` 是唯一内置输入，其他输入的生产者必须在 `needs` 的传递依赖内。同一工作流允许多个 Office 步骤声明相同的 `office.document` 或 `office.validation`；有多个上游匹配时，用 `producer::artifact` 消歧（例如 `word::office.document`）。其他输出 ID 不得重复。
+`needs` 控制顺序；`inputs` 和 `outputs` 声明产物 ID。`request` 是唯一内置输入，其他输入的生产者必须在 `needs` 的传递依赖内。同一工作流允许多个 Office 步骤声明相同的 `office.document`、`office.validation` 或 `improve.report`；有多个上游匹配时，用 `producer::artifact` 消歧（例如 `word::office.document`）。其他输出 ID 不得重复。
 
 When `init --recipe auto` is used, `workflow.json.recipe_selection` records the
 selected recipe, matched request signals, selection mode, and reason. This is a
@@ -78,13 +78,13 @@ Allowed modules and actions:
 
 - task: research, build, compute, execute
 - image: capture, ai, diagram, chart
-- office: create, edit, fill (must also declare `format`: word, ppt, or excel)
+- office: create, edit, fill, improve (must also declare `format`: word, ppt, or excel; `improve` requires `format: word`)
 - video: analyze, record, create, process
 - package: assemble
 
 An image step declares `action` as its primary route. It may also declare `actions` — an array of image actions produced as one deliverable family. For example `{"action": "ai", "actions": ["ai", "diagram"]}` renders terminal/application screenshots through `ai` and an architecture diagram through `diagram` in the same step. The primary `action` is always included; validation requires every declared action's backend to be available, and `route` reports them together. Screenshots of a real local web page stay on `capture`; application and terminal visuals use `ai`.
 
-Office steps use `office_acceptance` with `office.document` and `office.validation`; `format` dispatches to `modules/office/{word,ppt,excel}.md`. The route's `module_files` lists `modules/office.md` before that format file, while `module_file` remains the format file. Word 正文新增或改写另返回 [improve.md](../modules/office/improve.md) 并验收成稿；纯机械 `office.edit` 可在计划中填写 `word_improvement_exempt` 理由。声明 `capture` 的图像步骤须登记 `image.assets`，完成时核验[逐图回执](../modules/image.md#网页采集)，即使使用 `artifacts_exist` 也不例外。托管路由使用计划记录的能力快照，更换后端须重订计划。视频使用 `video_acceptance` 和 `video.media`／`video.validation`；打包使用 `package_acceptance` 和 `package.bundle`／`package.manifest`。
+Office steps use `office_acceptance` with `office.document` and `office.validation`; Word create/fill/body-edit and improve steps also declare `improve.report`. `format` dispatches to `modules/office/{word,ppt,excel}.md`. The route's `module_files` lists `modules/office.md` before that format file, while `module_file` remains the format file. All Word reports are polished after draft generation using [modules/improve.md](../modules/improve.md) and accepted only with a passed review bound to the current document hash; pure mechanical `office.edit` may declare a `word_improvement_exempt` reason. When multiple Office steps share `office.document`, `office.validation`, or `improve.report`, consumers disambiguate with `producer::artifact` (for example, `word::office.document`). Declared `capture` image steps register `image.assets` and pass [per-image receipts](../modules/image.md#网页采集), including when using `artifacts_exist`. Managed routes use the recorded capability snapshot; changing a backend requires a revised plan. Video uses `video_acceptance` and `video.media`/`video.validation`; packaging uses `package_acceptance` and `package.bundle`/`package.manifest`.
 
 ## State transitions
 

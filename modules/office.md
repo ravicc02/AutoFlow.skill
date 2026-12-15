@@ -10,7 +10,7 @@
 | `ppt` | [PPT](office/ppt.md) | `officecli`。 |
 | `excel` | [Excel](office/excel.md) | `officecli`。 |
 
-直连和托管都先返回本页，再返回对应格式文档。Word 涉及正文时另读路由返回的 [improve.md](office/improve.md)。用返回的后端说明；显式配置的工具不可用时不静默替换。所有格式均用 [officecli](../integrations/officecli/SKILL.md) 做公共校验和渲染。托管按已声明输入及适用审批取材；没有对应输入就不假定能消费其他节点的产物。
+直连和托管都先返回本页，再返回对应格式文档。所有 `office.create`、`office.fill` 和改写正文的 Word `office.edit` 都在生成初稿后自动执行 [独立 Word 润色模块](improve.md)；单独润色使用 `office.improve`，PPT 与 Excel 不调用此模块。纯机械 Word 修改仅在记录具体 `word_improvement_exempt` 理由后豁免。用返回的后端说明；显式配置的工具不可用时不静默替换。所有格式均用 [officecli](../integrations/officecli/SKILL.md) 做公共校验和渲染。托管按已声明输入及适用审批取材；没有对应输入就不假定能消费其他节点的产物。
 
 ## officecli 操作约束
 
@@ -26,4 +26,8 @@ python scripts/office_engine.py validate --document <成稿> --format <word|ppt|
 python scripts/validate_office.py --document <成稿> --format <word|ppt|excel> --plan <计划> --engine-report <引擎报告> --report <验收报告>
 ```
 
-在计划的 `visual_review` 记录成稿的版面审阅及证据。托管登记 `office.document` 和 `office.validation`，验收报告必须完整、通过且对应相同文件哈希。计划格式见 [Office 验收契约](../references/acceptance-contracts.md#office-plan-and-report)。直连按真实需求保留必要验收记录，不另交多余文件。
+**校验顺序不能颠倒：** 先跑 `validate_office.py` 修完所有 failed 项，再打开渲染结果逐页审阅并填 `visual_review`。`visual_review` 是审阅记录，不是结构证据——它不能替代 `toc_matches_headings`、`footer_references_preserved`、`table_borders_complete`、`numeric_claims_match_tables` 这类确定性检查。详见 [Office 验收契约](../references/acceptance-contracts.md#word-验收的确定性结构项)。
+
+**验收报告"通过"要理解为"下列内容都核过"，不是"文件能打开"。** 至少包含：目录条目与正文标题一致、每节页脚引用与模板一致、数据表每行都有框线、正文声明的数量与表格行数一致。只看 `overall_pass: true` 而不看这些检查项的具体 evidence，等于放弃验收。
+
+托管登记 `office.document` 和 `office.validation`，验收报告必须完整、通过且对应相同文件哈希。计划格式见 [Office 验收契约](../references/acceptance-contracts.md#office-plan-and-report)。直连按真实需求保留必要验收记录，不另交多余文件。

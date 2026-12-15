@@ -15,7 +15,6 @@ from requests.exceptions import RequestsDependencyWarning
 
 from env_config import load_skill_env
 from image_request_context import (
-    LINUX_TERMINAL_RESOLUTION,
     context_prompt,
     request_time,
     request_username,
@@ -23,13 +22,6 @@ from image_request_context import (
     terminal_reference,
 )
 from image_size import normalize_resolution as normalize_image_resolution, resolve_batch_size
-from linux_terminal_frame import (
-    LINUX_FRAME_PROMPT,
-    cached_linux_terminal_has_full_frame,
-    composite_linux_terminal_edit,
-    is_linux_canvas_size,
-    is_linux_terminal_base,
-)
 
 warnings.filterwarnings("ignore", category=RequestsDependencyWarning)
 
@@ -201,19 +193,22 @@ def prepare_image_task(
             raise SystemExit(f"{name}: content fixup requires a non-empty prompt describing the single targeted correction.")
 
     env = load_env_file()
-    requested_resolution = image_config.get("resolution", "auto")
-    if str(requested_resolution).strip().lower() == "auto":
-        edit_default = LINUX_TERMINAL_RESOLUTION if is_linux_terminal_base(ref_image) else env.get("IMAGE_EDIT_DEFAULT_RESOLUTION", base_resolution)
-        requested_resolution = config.get("edit_resolution", edit_default) if ref_image else base_resolution
-    try:
-        per_image_resolution, chosen_ratio = resolve_batch_size(
-            requested_resolution,
-            image_config.get("aspect_ratio", config.get("aspect_ratio", "auto")),
-            asset_type=image_config.get("asset_type", policy.get("default_asset_type", "screenshot")),
-            reference_image=ref_image,
-        )
-    except (OSError, ValueError) as exc:
-        raise SystemExit(f"{name}: {exc}") from exc
+    if terminal_os == "linux":
+        per_image_resolution, chosen_ratio = "auto", "auto"
+    else:
+        requested_resolution = image_config.get("resolution", "auto")
+        if str(requested_resolution).strip().lower() == "auto":
+            edit_default = env.get("IMAGE_EDIT_DEFAULT_RESOLUTION", base_resolution)
+            requested_resolution = config.get("edit_resolution", edit_default) if ref_image else base_resolution
+        try:
+            per_image_resolution, chosen_ratio = resolve_batch_size(
+                requested_resolution,
+                image_config.get("aspect_ratio", config.get("aspect_ratio", "auto")),
+                asset_type=image_config.get("asset_type", policy.get("default_asset_type", "screenshot")),
+                reference_image=ref_image,
+            )
+        except (OSError, ValueError) as exc:
+            raise SystemExit(f"{name}: {exc}") from exc
 
     task = {
         "index": index,
@@ -233,7 +228,9 @@ def prepare_image_task(
         "terminal_os": terminal_os,
         **context,
         "model": (image_config.get("model") or config.get("edit_model") or env.get("IMAGE_EDIT_MODEL") or image_model()) if ref_image else (image_config.get("model") or image_model()),
-        "fallback_model": (image_config.get("fallback_model") or config.get("edit_fallback_model") or env.get("IMAGE_EDIT_FALLBACK_MODEL") or "") if ref_image else "",
+        "fallback_model": image_config.get(
+            "fallback_model", config.get("edit_fallback_model", env.get("IMAGE_EDIT_FALLBACK_MODEL") or ""),
+        ) if ref_image else "",
         "method": "img2img" if ref_image else "txt2img",
         "fixup_type": fixup_type or None,
     }
@@ -477,17 +474,7 @@ def _call_img2img_edits(
             safe_print(f"[WARN] Reference image not found: {path}")
         return None
 
-    preserve_linux_frame = is_linux_terminal_base(path)
     try:
-        if preserve_linux_frame:
-            try:
-                resolution, _ = resolve_batch_size(resolution, "16:9")
-                width, height = map(int, resolution.split("x"))
-                if not is_linux_canvas_size((width, height)):
-                    raise ValueError(f"{resolution} 不是可用的 16:9 尺寸")
-            except ValueError as exc:
-                raise ImageGenerationError(f"内置 Linux 底图改图须使用完整 16:9 画布：{exc}") from exc
-            prompt = f"{prompt}\n\n{LINUX_FRAME_PROMPT}"
         if not silent:
             safe_print(f"[img2img] {path.name} ({path.stat().st_size:,} bytes) → API")
 
@@ -509,7 +496,7 @@ def _call_img2img_edits(
                 safe_print(f"[img2img] Unexpected response (no data): {result}")
             return None
 
-        return _save_img2img_result(result, output_dir, filename, silent, preserve_linux_frame=preserve_linux_frame)
+        return _save_img2img_result(result, output_dir, filename, silent)
 
     except requests.exceptions.Timeout:
         if not silent:
@@ -527,10 +514,8 @@ def _call_img2img_edits(
         return None
 
 
-def _save_img2img_result(
-    result: dict, output_dir: str, filename: str, silent: bool, *, preserve_linux_frame: bool = False,
-) -> Optional[str]:
-    """保存改图结果；内置 Linux 底图只采纳与原画布对齐的终端正文。"""
+def _save_img2img_result(result: dict, output_dir: str, filename: str, silent: bool) -> Optional[str]:
+    """原样保存模型返回的图片字节。"""
     image_data = result["data"][0]
     output_path = Path(output_dir).expanduser().resolve()
     output_path.mkdir(parents=True, exist_ok=True)
@@ -547,14 +532,7 @@ def _save_img2img_result(
             safe_print("img2img edits response did not contain image data")
         return None
 
-    if preserve_linux_frame:
-        try:
-            canvas = composite_linux_terminal_edit(raw)
-        except (OSError, ValueError) as exc:
-            raise ImageGenerationError(str(exc)) from exc
-        canvas.save(file_path, format="PNG")
-    else:
-        file_path.write_bytes(raw)
+    file_path.write_bytes(raw)
     return str(file_path)
 
 
@@ -589,8 +567,7 @@ def generate_image_single(
         if not silent:
             safe_print(str(exc))
         return None
-    default_size = LINUX_TERMINAL_RESOLUTION if is_linux_terminal_base(ref_image) else DEFAULT_IMAGE_RESOLUTION
-    resolution = normalize_resolution(resolution or default_size)
+    resolution = "auto" if terminal_os == "linux" else normalize_resolution(resolution or DEFAULT_IMAGE_RESOLUTION)
     model = model or image_model()
 
     if not base_url or not api_key:
@@ -606,7 +583,10 @@ def generate_image_single(
     output_path = Path(output_dir).expanduser().resolve()
     output_path.mkdir(parents=True, exist_ok=True)
 
-    prompt = context_prompt(prompt, username, current_time, windows=terminal_os == "windows", clock_time=clock_time)
+    prompt = context_prompt(
+        prompt, username, current_time, linux=terminal_os == "linux", windows=terminal_os == "windows",
+        clock_time=clock_time,
+    )
 
     # --- img2img: route to /v1/images/edits (multipart form) ---
     if ref_image:
@@ -754,20 +734,18 @@ def generate_image_task(task_info: dict) -> Dict:
     file_path = Path(output_dir) / f"{name}.png"
 
     if skip_existing and file_path.exists():
-        if not is_linux_terminal_base(ref_image) or cached_linux_terminal_has_full_frame(file_path):
-            safe_print(f"[{index}/{total}] [SKIP] {name} already exists")
-            return {
-                "success": True,
-                "name": name,
-                "file": str(file_path),
-                "error": None,
-                "skipped": True,
-                "method": method,
-                "fixup_type": fixup_type,
-                "resolution": resolution,
-                "aspect_ratio": aspect_ratio,
-            }
-        safe_print(f"[{index}/{total}] {name} 的缓存不符合 Linux 全画布要求，重新改图。")
+        safe_print(f"[{index}/{total}] [SKIP] {name} already exists")
+        return {
+            "success": True,
+            "name": name,
+            "file": str(file_path),
+            "error": None,
+            "skipped": True,
+            "method": method,
+            "fixup_type": fixup_type,
+            "resolution": resolution,
+            "aspect_ratio": aspect_ratio,
+        }
 
     if not isinstance(max_retries, int) or not 1 <= max_retries <= 10:
         raise ValueError("max_retries must be between 1 and 10")

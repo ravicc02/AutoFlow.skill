@@ -14,15 +14,16 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "validate_office.py"
 
 
-def write_docx(path: Path, body_xml: str) -> None:
+def write_docx(path: Path, body_xml: str, section_extra: str = "") -> None:
     content_types = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
   <Default Extension="xml" ContentType="application/xml"/>
   <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
 </Types>"""
     document = f"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
-  <w:body>{body_xml}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr></w:body>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+  xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <w:body>{body_xml}<w:sectPr>{section_extra}<w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr></w:body>
 </w:document>"""
     with zipfile.ZipFile(path, "w") as archive:
         archive.writestr("[Content_Types].xml", content_types)
@@ -32,6 +33,64 @@ def write_docx(path: Path, body_xml: str) -> None:
 def paragraph(text: str, drawing: bool = False) -> str:
     visual = "<w:r><w:drawing/></w:r>" if drawing else ""
     return f"<w:p><w:r><w:t>{text}</w:t></w:r>{visual}</w:p>"
+
+
+def write_improve_fixture(root: Path, document: Path, captions: tuple[str, str] = ("图 1 系统模块结构", "图 2 测试结果分布")) -> dict:
+    source = root / "source.docx"
+    write_docx(source, paragraph("原始报告草稿"))
+    excerpt_opening = "本报告说明本次交付的范围。"
+    excerpt_result = "本次共完成 12 项检查，结果见图表。"
+    excerpt_revision = "正文已根据记录统一术语。"
+    body = (
+        paragraph(excerpt_opening)
+        + paragraph(excerpt_result)
+        + paragraph("结构统计：12 项检查，3 张表，2 张图。")
+        + paragraph("number_crosscheck 统计数字为 12。")
+        + paragraph("number_crosscheck 表格数量为 3。")
+        + paragraph("number_crosscheck 图像数量为 2。")
+        + paragraph("图 1 内容为系统模块关系。")
+        + paragraph("", drawing=True) + paragraph(captions[0])
+        + paragraph("图 2 内容为测试结果分布。")
+        + paragraph("", drawing=True) + paragraph(captions[1])
+        + paragraph(excerpt_revision)
+    )
+    write_docx(document, body)
+    document_hash = sha256(document.read_bytes()).hexdigest()
+    source_hash = sha256(source.read_bytes()).hexdigest()
+    number_crosscheck = [
+        {"name": "检查项", "value": "12", "locations": ["结果段：12 项", "统计段：12 项"], "evidence_source": "run.log 第 12 项"},
+        {"name": "表格数量", "value": "3", "locations": ["统计段：3 张表"], "evidence_source": "report-tables.json 的表清单"},
+        {"name": "图像数量", "value": "2", "locations": ["统计段：2 张图"], "evidence_source": "成稿中的图 1、图 2"},
+    ]
+    figure_audit = [
+        {"figure": "图 1", "location": "图 1", "actual_content": "系统模块关系", "caption": captions[0], "assessment": "画面与题注一致", "status": "passed"},
+        {"figure": "图 2", "location": "图 2", "actual_content": "测试结果分布", "caption": captions[1], "assessment": "画面与题注一致", "status": "passed"},
+    ]
+    improve_path = root / "improve.report.json"
+    save = {
+        "source_document_sha256": source_hash,
+        "polished_document_sha256": document_hash,
+        "revisions": [{"location": "正文", "before": "原措辞", "after": "正文已根据记录统一术语。", "reason": "统一已记录术语"}],
+        "term_table": [{"term": "检查项", "variants": ["测试项"], "locations": ["结果段"]}],
+        "number_crosscheck": number_crosscheck,
+        "figure_audit": figure_audit,
+        "unresolved_items": [],
+    }
+    improve_path.write_text(json.dumps(save, ensure_ascii=False), encoding="utf-8")
+    return {
+        "status": "passed",
+        "document_sha256": document_hash,
+        "improve_report_sha256": sha256(improve_path.read_bytes()).hexdigest(),
+        "source_document": str(source.resolve()),
+        "improve_report": str(improve_path.resolve()),
+        "examples": [
+            {"location": "开头", "section": "opening", "excerpt": excerpt_opening, "reason": "准确界定报告内容"},
+            {"location": "结果", "section": "result", "excerpt": excerpt_result, "reason": "数字与记录相符"},
+            {"location": "本轮改动处", "section": "revision", "excerpt": excerpt_revision, "reason": "反映本轮术语调整"},
+        ],
+        "number_crosscheck": number_crosscheck,
+        "figure_audit": figure_audit,
+    }
 
 
 def heading(text: str, level: int = 1) -> str:
@@ -99,7 +158,7 @@ class OfficeValidationTests(unittest.TestCase):
             for key in ("no_review_comments", "code_blocks_in_single_cell_tables", "table_structure_preserved"):
                 self.assertEqual(checks[key], "passed")
 
-    def run_validator(self, root: Path, document: Path, template: Path, plan: dict):
+    def run_validator(self, root: Path, document: Path, template: Path | None, plan: dict):
         plan_path = root / "office-plan.json"
         report_path = root / "office-validation.json"
         plan_path.write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")
@@ -111,8 +170,7 @@ class OfficeValidationTests(unittest.TestCase):
                 str(document),
                 "--format",
                 "word",
-                "--template",
-                str(template),
+                *(["--template", str(template)] if template is not None else []),
                 "--plan",
                 str(plan_path),
                 "--report",
@@ -131,24 +189,39 @@ class OfficeValidationTests(unittest.TestCase):
             root = Path(temp)
             template, document = root / "template.docx", root / "result.docx"
             write_docx(template, paragraph("模板"))
-            excerpt = "我们把下单和扣库存放进同一个事务，避免只成功一半。"
-            write_docx(document, paragraph(excerpt))
+            good = write_improve_fixture(root, document)
             plan = {"require_word_improvement": True, "require_visual_review": False}
-            good = {
-                "status": "passed", "document_sha256": sha256(document.read_bytes()).hexdigest(),
-                "examples": [{"location": "订单设计", "excerpt": excerpt, "reason": "说明设计取舍，而非机械加主语。"}],
-            }
-            for review, expected in (
-                (None, "failed"),
-                (dict(good, status="failed"), "failed"),
-                (dict(good, document_sha256="old"), "failed"),
-                (dict(good, examples=[]), "failed"),
-                (dict(good, examples=[dict(good["examples"][0], excerpt="未写进成稿")]), "failed"),
-                (good, "passed"),
-            ):
-                with self.subTest(review=review):
-                    result, report = self.run_validator(root, document, template, dict(plan, word_improvement_review=review))
+            cases = []
+            cases.append((None, "缺少复核对象"))
+            cases.append((dict(good, status="failed"), "复核状态失败"))
+            cases.append((dict(good, document_sha256="old"), "成稿哈希不符"))
+            cases.append((dict(good, examples=[]), "抽核示例不足"))
+            cases.append((dict(good, examples=good["examples"][:2]), "少于三条抽核示例"))
+            cases.append((dict(good, examples=[dict(good["examples"][0], excerpt="未写进成稿"), *good["examples"][1:]]), "摘录不在成稿"))
+            cases.append((dict(good, number_crosscheck=[]), "数字对照缺失"))
+            cases.append((dict(good, number_crosscheck=good["number_crosscheck"][:2]), "数字对照少于三项"))
+            cases.append((dict(good, figure_audit=[]), "图审计缺失"))
+            cases.append((dict(good, figure_audit=good["figure_audit"][:1]), "图审计少于两项"))
+            cases.append((dict(good, number_crosscheck=[dict(good["number_crosscheck"][0], locations=[]), *good["number_crosscheck"][1:]]), "数字缺出现位置"))
+            cases.append((dict(good, figure_audit=[dict(good["figure_audit"][0], status="failed"), good["figure_audit"][1]]), "图审计状态失败"))
+            cases.append((good, "完整复核通过"))
+            for review, label in cases:
+                with self.subTest(case=label):
+                    selected = dict(plan)
+                    if review is not None:
+                        review = dict(review)
+                        if label == "完整复核通过":
+                            review["improve_report_sha256"] = sha256(Path(review["improve_report"]).read_bytes()).hexdigest()
+                        improve_path = Path(review["improve_report"])
+                        report_data = json.loads(improve_path.read_text(encoding="utf-8"))
+                        report_data["number_crosscheck"] = review["number_crosscheck"]
+                        report_data["figure_audit"] = review["figure_audit"]
+                        improve_path.write_text(json.dumps(report_data, ensure_ascii=False), encoding="utf-8")
+                        review["improve_report_sha256"] = sha256(improve_path.read_bytes()).hexdigest()
+                        selected["word_improvement_review"] = review
+                    result, report = self.run_validator(root, document, template, selected)
                     checks = {item["name"]: item["status"] for item in report["checks"]}
+                    expected = "passed" if label == "完整复核通过" else "failed"
                     self.assertEqual(checks["word_improvement_review"], expected)
                     self.assertEqual(result.returncode == 0, expected == "passed")
 
@@ -228,9 +301,12 @@ class OfficeValidationTests(unittest.TestCase):
             root = Path(temp)
             template = root / "template.docx"
             document = root / "result.docx"
+            # 目录域与缓存条目都要有：只放 fldChar 而没有任何 toc 样式条目，
+            # 属于「目录域从未生成」，toc_matches_headings 会如实判失败。
             body = (
                 '<w:p><w:pPr><w:pStyle w:val="Title"/></w:pPr><w:r><w:t>实验报告</w:t></w:r></w:p>'
                 '<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>1 项目概述</w:t></w:r></w:p>'
+                '<w:p><w:pPr><w:pStyle w:val="toc 1"/></w:pPr><w:r><w:t>1 项目概述</w:t></w:r><w:r><w:tab/></w:r><w:r><w:t>1</w:t></w:r></w:p>'
                 '<w:p><w:r><w:fldChar w:fldCharType="begin"/><w:instrText> TOC \\"1-3\\" </w:instrText><w:fldChar w:fldCharType="end"/></w:r></w:p>'
                 + paragraph("我在本次实验中完成了项目概述与结果整理。")
             )
@@ -252,7 +328,182 @@ class OfficeValidationTests(unittest.TestCase):
             self.assertEqual(checks["title_style_present"]["status"], "passed")
             self.assertEqual(checks["heading_styles_present"]["status"], "passed")
             self.assertEqual(checks["toc_field_present"]["status"], "passed")
+            self.assertEqual(checks["toc_matches_headings"]["status"], "passed")
 
+    def test_stale_toc_cache_fails_even_when_toc_field_exists(self):
+        # 模板自带的目录缓存原样留在成稿里：域在、条目在，但条目与正文标题不一致。
+        # 现实案例：删掉「附录B」但目录仍列它，新增「3.2.1」但目录里没有。
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            template, document = root / "template.docx", root / "result.docx"
+            stale_body = (
+                '<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>第1章 概述</w:t></w:r></w:p>'
+                '<w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>1.1 背景</w:t></w:r></w:p>'
+                '<w:p><w:pPr><w:pStyle w:val="toc 1"/></w:pPr><w:r><w:t>第1章 概述</w:t></w:r><w:r><w:tab/></w:r><w:r><w:t>1</w:t></w:r></w:p>'
+                '<w:p><w:pPr><w:pStyle w:val="toc 1"/></w:pPr><w:r><w:t>附录B 提交前自检清单</w:t></w:r><w:r><w:tab/></w:r><w:r><w:t>9</w:t></w:r></w:p>'
+                '<w:p><w:r><w:fldChar w:fldCharType="begin"/><w:instrText> TOC \\"1-3\\" </w:instrText><w:fldChar w:fldCharType="end"/></w:r></w:p>'
+                + paragraph("我在本次实验中完成了背景梳理。")
+            )
+            write_docx(template, paragraph("模板"))
+            write_docx(document, stale_body)
+            plan = self.strict_plan()
+            plan.update({"minimum_image_count": 0, "require_caption_pairing": False, "require_toc": True})
+            result, report = self.run_validator(root, document, template, plan)
+            self.assertNotEqual(result.returncode, 0)
+            check = {item["name"]: item for item in report["checks"]}["toc_matches_headings"]
+            self.assertEqual(check["status"], "failed")
+            self.assertIn("附录B", check["evidence"])
+            self.assertIn("1.1", check["evidence"])
+
+    def test_footer_reference_loss_fails(self):
+        # 页脚文件仍在，但分节不再引用它：正文整段没有页码。
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            template, document = root / "template.docx", root / "result.docx"
+            footer_ref = '<w:footerReference w:type="default" r:id="rId9"/>'
+            write_docx(
+                template,
+                paragraph("模板正文"),
+                section_extra=footer_ref,
+            )
+            write_docx(document, paragraph("成稿正文"))
+            plan = self.strict_plan()
+            plan.update({"minimum_image_count": 0, "require_caption_pairing": False})
+            result, report = self.run_validator(root, document, template, plan)
+            self.assertNotEqual(result.returncode, 0)
+            check = {item["name"]: item for item in report["checks"]}["footer_references_preserved"]
+            self.assertEqual(check["status"], "failed")
+            self.assertIn("rId9", check["evidence"])
+
+    def test_table_row_missing_borders_fails(self):
+        # 模板骨架表末行不带 tcBorders，按末行克隆的扩展行会整行丢框。
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            template, document = root / "template.docx", root / "result.docx"
+            bordered = (
+                '<w:tc><w:tcPr><w:tcBorders><w:top w:val="single" w:sz="6"/></w:tcBorders></w:tcPr>'
+                '<w:p><w:r><w:t>有框</w:t></w:r></w:p></w:tc>'
+            )
+            unbordered = '<w:tc><w:tcPr/><w:p><w:r><w:t>无框</w:t></w:r></w:p></w:tc>'
+            table = (
+                "<w:tbl>"
+                f"<w:tr>{bordered}{bordered}</w:tr>"
+                f"<w:tr>{bordered}{bordered}</w:tr>"
+                f"<w:tr>{unbordered}{unbordered}</w:tr>"
+                "</w:tbl>"
+            )
+            write_docx(template, paragraph("模板"))
+            write_docx(document, paragraph("我完成了表格整理。") + table)
+            plan = self.strict_plan()
+            plan.update({"minimum_image_count": 0, "require_caption_pairing": False, "preserve_table_structure": False})
+            result, report = self.run_validator(root, document, template, plan)
+            self.assertNotEqual(result.returncode, 0)
+            check = {item["name"]: item for item in report["checks"]}["table_borders_complete"]
+            self.assertEqual(check["status"], "failed")
+            self.assertIn("rows=[2]", check["evidence"])
+
+    def test_numeric_claim_mismatch_fails(self):
+        # 附录标题写「全部 84 项」，编号表实际只有 55 行：数字与产物不符，属确定性错误。
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            template, document = root / "template.docx", root / "result.docx"
+
+            def row(entry: str) -> str:
+                return f"<w:tr><w:tc><w:p><w:r><w:t>{entry}</w:t></w:r></w:p></w:tc></w:tr>"
+
+            table = (
+                "<w:tbl>"
+                + row("用例编号")
+                + "".join(row(f"TA-{i:02d}") for i in range(1, 4))
+                + "</w:tbl>"
+            )
+            body = (
+                '<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>附录A 全部测试用例</w:t></w:r></w:p>'
+                + paragraph("以下按测试类汇总全部 84 项后端测试的方法名与结论。")
+                + table
+            )
+            write_docx(template, paragraph("模板"))
+            write_docx(document, body)
+            plan = self.strict_plan()
+            plan.update({"minimum_image_count": 0, "require_caption_pairing": False,
+                         "preserve_table_structure": False, "require_toc": False})
+            result, report = self.run_validator(root, document, template, plan)
+            self.assertNotEqual(result.returncode, 0)
+            check = {item["name"]: item for item in report["checks"]}["numeric_claims_match_tables"]
+            self.assertEqual(check["status"], "failed")
+            self.assertIn("84", check["evidence"])
+            self.assertIn("3", check["evidence"])
+
+    def test_matching_numeric_claim_passes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            template, document = root / "template.docx", root / "result.docx"
+
+            def row(entry: str) -> str:
+                return f"<w:tr><w:tc><w:p><w:r><w:t>{entry}</w:t></w:r></w:p></w:tc></w:tr>"
+
+            table = "<w:tbl>" + row("用例编号") + "".join(row(f"TA-{i:02d}") for i in range(1, 4)) + "</w:tbl>"
+            body = paragraph("以下汇总全部 3 项后端测试。") + table
+            write_docx(template, paragraph("模板"))
+            write_docx(document, body)
+            plan = self.strict_plan()
+            plan.update({"minimum_image_count": 0, "require_caption_pairing": False,
+                         "preserve_table_structure": False, "require_toc": False})
+            result, report = self.run_validator(root, document, template, plan)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            checks = {item["name"]: item["status"] for item in report["checks"]}
+            self.assertEqual(checks["numeric_claims_match_tables"], "passed")
+
+    def test_toc_ignores_heading_levels_outside_default_range(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            document = root / "result.docx"
+            body = (
+                heading("项目概述")
+                + heading("实现细节", 4)
+                + '<w:p><w:pPr><w:pStyle w:val="toc 1"/></w:pPr>'
+                '<w:r><w:t>项目概述</w:t></w:r><w:r><w:tab/></w:r><w:r><w:t>1</w:t></w:r></w:p>'
+                '<w:p><w:r><w:instrText> TOC \\o "1-3" </w:instrText></w:r></w:p>'
+            )
+            write_docx(document, body)
+            result, report = self.run_validator(root, document, None, {"require_visual_review": False})
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            checks = {item["name"]: item for item in report["checks"]}
+            self.assertEqual(checks["toc_matches_headings"]["status"], "passed")
+
+    def test_mixed_identifier_table_is_not_treated_as_numbered_entries(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            document = root / "result.docx"
+            table = "<w:tbl>" + "".join(
+                f"<w:tr><w:tc>{paragraph(text)}</w:tc></w:tr>"
+                for text in ("编号", "TA-01", "说明")
+            ) + "</w:tbl>"
+            write_docx(document, paragraph("以下汇总全部 1 项测试及说明。") + table)
+            result, report = self.run_validator(root, document, None, {"require_visual_review": False})
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            checks = {item["name"]: item for item in report["checks"]}
+            self.assertEqual(checks["numeric_claims_match_tables"]["status"], "passed")
+
+    def test_numeric_claims_with_ambiguous_scope_need_semantic_review(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            document = root / "result.docx"
+            table = "<w:tbl>" + "".join(
+                f"<w:tr><w:tc>{paragraph(text)}</w:tc></w:tr>"
+                for text in ("编号", "TA-01", "TA-02", "TA-03")
+            ) + "</w:tbl>"
+            body = (
+                heading("总计 12 项功能")
+                + paragraph("以下列出全部 3 项测试，覆盖共 2 个角色。")
+                + table
+            )
+            write_docx(document, body)
+            result, report = self.run_validator(root, document, None, {"require_visual_review": False})
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            checks = {item["name"]: item for item in report["checks"]}
+            self.assertEqual(checks["numeric_claims_match_tables"]["status"], "passed")
+            self.assertIn("需语义复核", checks["numeric_claims_match_tables"]["evidence"])
 
     def test_first_person_report_review_clean(self):
         # R5：人称/语气是语义判断，脚本只给线索；第一人称正文下两条线索应显示「未命中」。

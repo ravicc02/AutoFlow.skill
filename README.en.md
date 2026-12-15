@@ -127,13 +127,14 @@ Creates a graduation thesis from scratch with table of contents, body, figures, 
 
 See the [recipe and module table](SKILL.md#逐条路由). Managed runs require plan approval and delivery sign-off; source selection, visual review, and packaging apply only to the relevant steps.
 
-## Five Modules
+## Module Overview
 
 | Module | Purpose |
 | --- | --- |
 | `task` | GitHub-first retrieval, project building, computation, and runnable evidence. |
 | `image` | Web page capture, AI-generated application/terminal screenshots (default), deterministic diagrams, and data-grounded charts. |
 | `office` | Word, PPT, and Excel creation, filling, rendering review, and plan-level validation. |
+| `improve` | Required polishing, evidence alignment, and final review after Word report generation. |
 | `video` | Video analysis, recording, generation, and processing. |
 | `package` | Assemble a clean `submit/` delivery folder with a verifiable manifest. |
 

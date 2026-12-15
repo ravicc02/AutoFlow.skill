@@ -111,12 +111,16 @@ class DocumentationRouteTests(unittest.TestCase):
 
     def assert_route(self, route, module, action, format_name=None, *, github_discovery=False):
         module_files = [ROOT / "modules" / f"{module}.md"]
-        if format_name:
+        if module == "office" and action == "improve":
+            module_files = [ROOT / "modules" / "improve.md"]
+        elif format_name:
             module_files.append(ROOT / "modules" / "office" / f"{format_name}.md")
         primary = module_files[-1]
-        if format_name == "word":
-            module_files.append(ROOT / "modules" / "office" / "improve.md")
+        if format_name == "word" and action != "improve":
+            module_files.append(ROOT / "modules" / "improve.md")
         self.assertEqual(route["module_files"], [str(path) for path in module_files])
+        if format_name == "word":
+            self.assertIn(str(ROOT / "modules" / "improve.md"), route["module_files"])
         self.assertEqual(route["module_file"], str(primary))
         for path in module_files:
             self.assert_document(str(path))
@@ -129,7 +133,11 @@ class DocumentationRouteTests(unittest.TestCase):
         }
         for route_action in route["actions"]:
             anchor = "actions" if module == "video" else "" if module == "office" else expected_anchors[route_action]
-            expected = str(primary) + (f"#{anchor}" if anchor else "")
+            expected = (
+                str(ROOT / "modules" / "improve.md")
+                if module == "office" and route_action == "improve"
+                else str(primary) + (f"#{anchor}" if anchor else "")
+            )
             self.assertEqual(route["action_docs"][route_action], expected)
             self.assert_document(expected)
 
@@ -139,7 +147,8 @@ class DocumentationRouteTests(unittest.TestCase):
         }):
             for module, actions in MODULE_ACTIONS.items():
                 for action in actions:
-                    for format_name in (sorted(OFFICE_FORMATS) if module == "office" else [None]):
+                    formats = ["word"] if module == "office" and action == "improve" else sorted(OFFICE_FORMATS) if module == "office" else [None]
+                    for format_name in formats:
                         with self.subTest(module=module, action=action, format=format_name):
                             result = route_for_direct(module, action, format_name)
                             self.assertFalse(result["workflow_files_created"])
@@ -200,9 +209,27 @@ class DocumentationRouteTests(unittest.TestCase):
                         action = action_override or action
                     self.assertEqual(step["needs"], needs)
                     self.assertEqual(step.get("gate_after"), gate)
+                    if module == "office" and format_name == "word" and action != "improve":
+                        self.assertIn("improve.report", step["outputs"])
                     route = route_for_workflow(workflow, {}, step_id)
                     self.assertEqual(route["actions"], [action])
                     self.assert_route(route, module, action, format_name, github_discovery=step_id == "source")
+
+    def test_managed_interaction_rules_keep_visual_approval_and_recovery_gates(self):
+        skill = (ROOT / "SKILL.md").read_text(encoding="utf-8")
+        task = (ROOT / "modules" / "task.md").read_text(encoding="utf-8")
+        image = (ROOT / "modules" / "image.md").read_text(encoding="utf-8")
+        word = (ROOT / "modules" / "office" / "word.md").read_text(encoding="utf-8")
+        gates = (ROOT / "references" / "stop-gates.md").read_text(encoding="utf-8")
+        self.assertIn("批准前只做只读探查", skill)
+        self.assertIn("写入或副作用，须先纳入计划", task)
+        self.assertIn("If the user selects or changes only one property", gates)
+        self.assertIn("未批准的阶段不得触发其下游步骤", gates)
+        self.assertIn("对参数的选择只更新该参数", image)
+        self.assertIn("质量修订遵循计划中声明的尝试预算", image)
+        self.assertIn("按验收风险选择有代表性的样例", image)
+        self.assertIn("用户说「停」时立即停止启动新操作", skill)
+        self.assertIn("在源文件副本或可回滚副本上先做预演", word)
 
     def test_prompt_template_points_to_live_matrix(self):
         template = json.loads((ROOT / "examples" / "prompt_config.TEMPLATE.json").read_text(encoding="utf-8"))
@@ -213,7 +240,11 @@ class DocumentationRouteTests(unittest.TestCase):
         skill = (ROOT / "SKILL.md").read_text(encoding="utf-8")
         self.assertNotIn("VMware", skill)
         word = ROOT / "modules" / "office" / "word.md"
-        self.assertIn("正文先润色再填入 Word", word.read_text(encoding="utf-8"))
+        self.assertIn("生成后自动润色", word.read_text(encoding="utf-8"))
+        improve = ROOT / "modules" / "improve.md"
+        self.assertIn("七级工序必须严格按序", improve.read_text(encoding="utf-8"))
+        office = (ROOT / "modules" / "office.md").read_text(encoding="utf-8")
+        self.assertIn("PPT 与 Excel 不调用此模块", office)
         for file in ("office.md", "office/ppt.md", "office/excel.md", "image.md"):
             with self.subTest(file=file):
                 text = (ROOT / "modules" / file).read_text(encoding="utf-8")

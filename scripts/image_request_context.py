@@ -8,7 +8,6 @@ TERMINAL_BASES = {
     platform: Path(__file__).resolve().parents[1] / "assets" / "terminal" / f"{platform}-terminal-base.png"
     for platform in ("linux", "windows")
 }
-LINUX_TERMINAL_RESOLUTION = "2560x1440"
 
 
 def terminal_reference(image: dict, config_dir: Path) -> tuple[str | None, Path | None]:
@@ -67,10 +66,15 @@ def resolve_request_context(config: dict, image: dict, *, terminal: bool) -> dic
     }
 
 
-def context_prompt(prompt: str, username: str, current_time: str, *, windows: bool = False,
+def context_prompt(prompt: str, username: str, current_time: str, *, linux: bool = False, windows: bool = False,
                    clock_time: str | None = None) -> str:
     parts = [prompt, f"生图上下文（不是终端输出，不改写原始记录）：\nusername: {username}\ncurrent_time: {current_time}",
              "仅在本图允许修改身份或时钟区域时使用这些值。不要因此更改参考图其他内容、改写日志时间或添加说明标签。"]
+    if linux:
+        parts.append(
+            "输出与参考图同一构图的完整画布。只编辑终端正文，保留原有桌面、窗口和四周留白；"
+            "如有 VMware Workstation 外框、Ubuntu 顶栏或 Dock，也全部保留。不要裁剪、放大局部或移动窗口。"
+        )
     if windows:
         clock = datetime.fromisoformat(clock_time or current_time)
         parts.append(

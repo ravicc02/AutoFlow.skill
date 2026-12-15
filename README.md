@@ -130,13 +130,14 @@ Creating a graduation thesis from scratch with abstract, chapters, and results, 
 
 见 [配方与模块路由表](SKILL.md#逐条路由)。托管必经计划审批与交付签收；选源、视觉审批和打包只在相应链路启用。
 
-## 五个模块速查
+## 模块速查
 
 | 模块 | 用途 |
 | --- | --- |
 | `task` | GitHub-first 检索、项目构建、计算和可运行性证据。 |
 | `image` | 真实捕获、AI 生成电脑截图、确定性图和基于真实数据的图表。 |
 | `office` | Word、PPT、Excel 的创建、填充、渲染审查和计划级校验。 |
+| `improve` | Word 报告生成后的强制润色、证据对齐与成稿复核。 |
 | `video` | 既有视频分析、录制、生成和处理。 |
 | `package` | 依据需求组装干净的 `submit/` 交付目录与可验证清单。 |
 

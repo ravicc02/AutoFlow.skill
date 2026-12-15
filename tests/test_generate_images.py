@@ -8,7 +8,7 @@ from io import BytesIO
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from PIL import Image, ImageChops
+from PIL import Image
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
@@ -35,6 +35,27 @@ class GenerateImageTaskTests(unittest.TestCase):
             self.assertEqual(calls, ["primary", "primary", "secondary"])
             self.assertTrue(result["fallback_used"])
             self.assertEqual(result["model"], "secondary")
+
+    def test_explicit_empty_fallback_does_not_inherit_batch_or_environment_model(self):
+        cases = (
+            ({"edit_fallback_model": "batch"}, {"fallback_model": ""}),
+            ({"edit_fallback_model": ""}, {}),
+        )
+        for config, overrides in cases:
+            with self.subTest(config=config, overrides=overrides), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                with patch.object(generate_images, "load_env_file", return_value={"IMAGE_EDIT_FALLBACK_MODEL": "env"}):
+                    task, _, _ = generate_images.prepare_image_task(
+                        root / "prompt_config.json", config,
+                        {"terminal_os": "linux", "username": "lab-user", "model": "primary", **overrides},
+                        1, 1, root, "4K", 1, 0, "https://images.example.test", "test-key", 5, True,
+                    )
+                with patch.object(generate_images, "generate_image_single", return_value=None) as generate:
+                    result = generate_images.generate_image_task(task)
+                self.assertFalse(result["success"])
+                self.assertFalse(result["fallback_used"])
+                generate.assert_called_once()
+                self.assertEqual(generate.call_args.kwargs["model"], "primary")
 
     def test_parameter_matrix_matches_all_supported_tiers_and_ratios(self):
         self.assertEqual(SIZE_MATRIX, {
@@ -182,7 +203,7 @@ class GenerateImageTaskTests(unittest.TestCase):
         self.assertTrue(is_edit)
         self.assertEqual(Path(task["ref_image"]), SCRIPTS.parent / "assets" / "terminal" / "linux-terminal-base.png")
         self.assertEqual(task["username"], "lab-user")
-        self.assertEqual(task["resolution"], "2560x1440")
+        self.assertEqual(task["resolution"], "auto")
         config["images"][0]["reference_image"] = "missing.png"
         self.assertEqual(validate_structure(config, template.parent)["overall_result"], "fail")
         with self.assertRaisesRegex(SystemExit, "reference_image"):
@@ -247,114 +268,75 @@ class GenerateImageTaskTests(unittest.TestCase):
         self.assertIn("HTTP 503 Service Unavailable", result["error"])
 
 
-class LinuxTerminalFrameTests(unittest.TestCase):
+class TerminalReferenceEditTests(unittest.TestCase):
     def setUp(self):
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
-        self.output = Path(work.name) / "figure.png"
+        self.root = Path(work.name)
         self.reference = SCRIPTS.parent / "assets" / "terminal" / "linux-terminal-base.png"
+
+    def test_full_reference_uploaded_and_model_response_saved_byte_for_byte(self):
         with Image.open(self.reference) as image:
-            self.base = image.convert("RGB")
-        self.body_edit = (130, 205, 190, 213)
-        self.edited = self.base.copy()
-        self.edited.paste("white", self.body_edit)
-        self.edited.paste((200, 200, 200), (0, 0, self.base.width, 35))
-        self.edited.putpixel((self.base.width - 1, self.base.height - 1), (0, 0, 0))
-        self.task = {"index": 1, "total": 1, "name": "figure", "prompt": "只填写终端正文",
-                     "output_dir": work.name, "ref_image": str(self.reference), "resolution": "2560x1440",
-                     "max_retries": 1, "skip_existing": True, "model": "test-edit-model",
-                     "base_url": "https://images.example.test", "api_key": "test-key", "username": "lab-user"}
-
-    @staticmethod
-    def image_response(image):
+            edited = image.convert("RGB")
+        edited.paste("white", (95, 205, 190, 213))  # 跨越历史裁切框的左边界。
+        edited.putpixel((0, 0), (200, 200, 200))
         buffer = BytesIO()
-        image.save(buffer, format="PNG")
-        return Mock(json=Mock(return_value={"data": [{"b64_json": base64.b64encode(buffer.getvalue()).decode("ascii")}]}))
-
-    def test_full_reference_uploaded_and_only_body_changed_in_output(self):
-        response = self.image_response(self.edited)
+        edited.save(buffer, format="PNG")
+        raw = buffer.getvalue()
+        output = self.root / "figure.png"
 
         def post(url, *, files, data, **kwargs):
             self.assertTrue(url.endswith("/v1/images/edits"))
             self.assertEqual(files["image"][1].read(), self.reference.read_bytes())
             self.assertIn("VMware Workstation", data["prompt"])
             self.assertIn("不要裁剪", data["prompt"])
-            self.assertEqual(data["size"], "2560x1440")
-            return response
+            self.assertEqual(data["size"], "auto")
+            return Mock(json=Mock(return_value={"data": [{"b64_json": base64.b64encode(raw).decode("ascii")}]}))
 
         with patch.object(generate_images.requests, "post", side_effect=post):
             result = generate_images.generate_image_single(
-                self.task["prompt"], output_dir=str(self.output.parent), filename=self.output.stem,
-                ref_image=str(self.reference),
-                base_url=self.task["base_url"], api_key=self.task["api_key"], username=self.task["username"],
+                "只填写终端正文", output_dir=str(self.root), filename=output.stem,
+                ref_image=str(self.reference), base_url="https://images.example.test",
+                api_key="test-key", username="lab-user",
             )
-        self.assertEqual(result, str(self.output))
-        with Image.open(self.output) as image:
-            self.assertEqual(image.size, self.base.size)
-            self.assertEqual(ImageChops.difference(image.convert("RGB"), self.base).getbbox(), self.body_edit)
+        self.assertEqual(result, str(output))
+        self.assertEqual(output.read_bytes(), raw)
 
-    def test_full_frame_is_preserved_when_upstream_returns_other_16_9_size(self):
-        canvas_size = (1280, 720)
-        resized = self.base.resize(canvas_size, Image.LANCZOS)
-        edited = resized.copy()
-        edited.paste("white", (110, 165, 160, 175))
-        edited.paste((210, 210, 210), (0, 0, canvas_size[0], 25))
-        with patch.object(generate_images.requests, "post", return_value=self.image_response(edited)):
-            result = generate_images.generate_image_task(self.task)
-        self.assertTrue(result["success"], result["error"])
-        with Image.open(self.output) as image:
-            self.assertEqual(image.size, canvas_size)
-            self.assertEqual(ImageChops.difference(image.convert("RGB"), resized).getbbox(), (110, 165, 160, 175))
-
-    def test_cropped_response_is_rejected_even_if_output_keeps_16_9(self):
-        desktop_only = self.base.crop((0, 81, *self.base.size)).resize(self.base.size)
-        terminal_only = self.base.crop((110, 135, 1567, 834)).resize(self.base.size)
-        for returned in (desktop_only, terminal_only, terminal_only.resize((320, 240))):
-            with self.subTest(size=returned.size):
-                with patch.object(generate_images.requests, "post", return_value=self.image_response(returned)):
-                    result = generate_images.generate_image_task(self.task)
-                self.assertFalse(result["success"])
-                self.assertIn("完整画布", result["error"])
-                self.assertFalse(self.output.exists())
-
-    def test_empty_base_is_not_a_finished_edit(self):
-        with patch.object(generate_images.requests, "post", return_value=self.image_response(self.base)):
-            result = generate_images.generate_image_task(self.task)
-        self.assertFalse(result["success"])
-        self.assertIn("终端正文", result["error"])
-        self.assertFalse(self.output.exists())
-
-    def test_old_cropped_file_is_replaced_but_valid_file_is_reused(self):
-        Image.new("RGB", self.base.size, "#1e0e1d").save(self.output)
-        with patch.object(generate_images.requests, "post", return_value=self.image_response(self.edited)) as post:
-            repaired = generate_images.generate_image_task(self.task)
-            cached = generate_images.generate_image_task(self.task)
-        self.assertTrue(repaired["success"], repaired["error"])
-        self.assertFalse(repaired["skipped"])
-        self.assertTrue(cached["skipped"])
-        post.assert_called_once()
-
-    def test_batch_prompt_does_not_tell_model_to_remove_linux_frame(self):
-        task, errors, is_edit = generate_images.prepare_image_task(
-            self.output.parent / "prompt_config.json", {},
-            {"name": "figure", "prompt": self.task["prompt"], "mode": "screenshot_strict",
-             "reference_image": str(self.reference), "username": self.task["username"]},
-            1, 1, self.output.parent, "2K", 1, 0, self.task["base_url"], self.task["api_key"], 5, False,
+    def test_custom_linux_reference_uses_native_auto_not_batch_or_single_config_size(self):
+        reference = self.root / "custom.png"
+        Image.new("RGB", (901, 507)).save(reference)
+        template = SCRIPTS.parent / "examples" / "prompt_config.TEMPLATE.json"
+        config = json.loads(template.read_text(encoding="utf-8"))
+        config.update(edit_resolution="4K", aspect_ratio="1:1")
+        image = config["images"][0]
+        image.update(terminal_os="linux", reference_image=reference.name, username="lab-user",
+                     resolution="auto", aspect_ratio="9:16")
+        report = validate_structure(config, self.root)
+        self.assertEqual(report["overall_result"], "pass")
+        image["resolution"] = "2560x1440"
+        report = validate_structure(config, self.root)
+        self.assertEqual(report["overall_result"], "fail")
+        self.assertTrue(any(c["affected_field"] == "images[0].resolution" and c["result"] == "fail"
+                            for c in report["checks"]))
+        image["resolution"] = "auto"
+        task, _, is_edit = generate_images.prepare_image_task(
+            self.root / "prompt_config.json", config, image, 1, 1, self.root, "4K", 1, 0,
+            "https://images.example.test", "test-key", 5, False,
         )
         self.assertTrue(is_edit)
-        self.assertFalse(errors)
-        self.assertNotIn("or system chrome", task["prompt"])
-
-    def test_other_reference_edits_are_unchanged(self):
-        reference = self.output.parent / self.reference.name
-        self.base.save(reference)
-        upstream_image = Image.new("RGB", (320, 240), "navy")
-        with patch.object(generate_images.requests, "post", return_value=self.image_response(upstream_image)) as post:
-            result = generate_images.generate_image_task({**self.task, "ref_image": str(reference)})
+        self.assertEqual((task["resolution"], task["aspect_ratio"]), ("auto", "auto"))
+        response = Mock(json=Mock(return_value={"data": [{"url": "https://images.example.test/result.png"}]}))
+        buffer = BytesIO()
+        Image.new("RGB", (320, 240), "navy").save(buffer, format="PNG")
+        raw = buffer.getvalue()
+        with patch.object(generate_images.requests, "post", return_value=response) as post, \
+             patch.object(generate_images.requests, "get", return_value=Mock(content=raw)) as get:
+            result = generate_images.generate_image_task(task)
         self.assertTrue(result["success"], result["error"])
-        self.assertNotIn("VMware Workstation", post.call_args.kwargs["data"]["prompt"])
-        with Image.open(self.output) as image:
-            self.assertEqual(image.size, upstream_image.size)
+        self.assertEqual(post.call_args.kwargs["data"]["size"], "auto")
+        self.assertIn("不要裁剪", post.call_args.kwargs["data"]["prompt"])
+        get.assert_called_once_with("https://images.example.test/result.png", timeout=30)
+        self.assertEqual(Path(result["file"]).read_bytes(), raw)
 
 
 if __name__ == "__main__":

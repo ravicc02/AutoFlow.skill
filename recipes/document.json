@@ -9,7 +9,7 @@
       "format": "word",
       "needs": [],
       "inputs": ["request"],
-      "outputs": ["office.document", "office.validation"],
+      "outputs": ["office.document", "office.validation", "improve.report"],
       "validator": "office_acceptance"
     }
   ]

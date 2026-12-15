@@ -15,7 +15,7 @@
     {
       "id": "word", "module": "office", "action": "create", "format": "word",
       "needs": ["build"], "inputs": ["request", "project.source", "task.result"],
-      "outputs": ["office.document", "office.validation"], "validator": "office_acceptance"
+      "outputs": ["office.document", "office.validation", "improve.report"], "validator": "office_acceptance"
     },
     {
       "id": "package", "module": "package", "action": "assemble",

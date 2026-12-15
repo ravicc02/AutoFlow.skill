@@ -52,7 +52,7 @@ VALIDATORS = {
 MODULE_ACTIONS = {
     "task": {"research", "build", "compute", "execute"},
     "image": {"capture", "ai", "diagram", "chart"},
-    "office": {"create", "edit", "fill"},
+    "office": {"create", "edit", "fill", "improve"},
     "video": {"analyze", "record", "create", "process"},
     "package": {"assemble"},
 }
@@ -1030,7 +1030,7 @@ def validate_workflow_definition(workflow: dict[str, Any]) -> None:
                 shared_office_output = (
                     module == "office"
                     and producer_module == "office"
-                    and artifact_id in {"office.document", "office.validation"}
+                    and artifact_id in {"office.document", "office.validation", "improve.report"}
                 )
                 if not shared_office_output:
                     raise AutoFlowError(
@@ -1046,9 +1046,17 @@ def validate_workflow_definition(workflow: dict[str, Any]) -> None:
         if module == "office":
             if step.get("format") not in OFFICE_FORMATS:
                 raise AutoFlowError(f"Office step {step_id} must declare format in {', '.join(sorted(OFFICE_FORMATS))}")
+            if action == "improve" and step.get("format") != "word":
+                raise AutoFlowError(f"office.improve requires format=word: {step_id}")
             if validator != "office_acceptance":
                 raise AutoFlowError(f"Office step {step_id} must use the office_acceptance validator")
             required_office_outputs = {"office.document", "office.validation"}
+            requires_improvement_output = (
+                module == "office" and step.get("format") == "word"
+                and (requires_word_improvement(step) or action == "improve")
+            )
+            if requires_improvement_output:
+                required_office_outputs.add("improve.report")
             if not required_office_outputs.issubset(outputs):
                 raise AutoFlowError(
                     f"Office step {step_id} must declare outputs: {', '.join(sorted(required_office_outputs))}"
@@ -1419,9 +1427,14 @@ def _artifact_type(path: Path) -> str:
 
 
 def requires_word_improvement(step: dict[str, Any]) -> bool:
+    if step.get("module") != "office" or step.get("format") != "word":
+        return False
+    action = step.get("action")
+    if action == "improve":
+        return False
     reason = step.get("word_improvement_exempt")
-    mechanical_edit = step.get("action") == "edit" and isinstance(reason, str) and bool(reason.strip())
-    return step.get("module") == "office" and step.get("format") == "word" and not mechanical_edit
+    mechanical_edit = action == "edit" and isinstance(reason, str) and bool(reason.strip())
+    return action in {"create", "fill", "edit"} and not mechanical_edit
 
 
 def validate_office_acceptance(artifacts: dict[str, Path], *, require_word_improvement: bool = False) -> None:
@@ -1459,7 +1472,30 @@ def validate_office_acceptance(artifacts: dict[str, Path], *, require_word_impro
         and isinstance(item.get("evidence"), str) and item["evidence"].strip()
         for item in checks
     ):
-        raise AutoFlowError("Word requires a passed word_improvement_review from validate_office.py (see improve.md)")
+        raise AutoFlowError("Word requires a passed word_improvement_review from validate_office.py (see modules/improve.md)")
+    if require_word_improvement:
+        # 完成和签收时重核实物；仅有 passed 标签不能代替润色报告。
+        from validate_office import inspect_docx, sha256, word_improvement_review
+
+        review = report.get("word_improvement_review")
+        improve_artifact = artifacts.get("improve.report")
+        if not improve_artifact or not improve_artifact.is_file():
+            raise AutoFlowError("Word requires improve.report as a registered artifact")
+        if not isinstance(review, dict):
+            raise AutoFlowError("Word requires the complete word_improvement_review and improve.report")
+        report_file = Path(str(review.get("improve_report", ""))).expanduser()
+        if not report_file.is_absolute():
+            raise AutoFlowError("word_improvement_review improve_report must be an absolute path")
+        if (not report_file.is_file()
+                or review.get("improve_report_sha256") != sha256(report_file)):
+            raise AutoFlowError("improve.report is missing or its SHA-256 has changed")
+        if improve_artifact.resolve() != report_file.resolve():
+            raise AutoFlowError("improve.report artifact does not match word_improvement_review")
+        passed, evidence = word_improvement_review(
+            {"word_improvement_review": review}, inspect_docx(document)["paragraphs"], actual_hash
+        )
+        if not passed:
+            raise AutoFlowError("word_improvement_review: " + evidence)
 
 
 def validate_video_acceptance(artifacts: dict[str, Path]) -> None:
@@ -2104,7 +2140,9 @@ def transition_step(
         if step.get("module") == "task" and step.get("action") == "build":
             validate_build_completion(artifacts, paths["source_plan"])
         if step.get("validator") == "office_acceptance":
-            validate_office_acceptance(artifacts, require_word_improvement=requires_word_improvement(step))
+            validate_office_acceptance(
+                artifacts, require_word_improvement=requires_word_improvement(step) or step.get("action") == "improve"
+            )
         if step.get("validator") == "video_acceptance":
             validate_video_acceptance(artifacts)
         if step.get("validator") == "package_acceptance":
@@ -2337,8 +2375,10 @@ def validate_delivery_signoff(
             continue
         artifacts = outputs_by_step.get(step["id"], {})
         validate_capture_batch(workflow, step, paths["requirement_map"], artifacts, step_state["revision"])
-        if requires_word_improvement(step):
-            validate_office_acceptance(artifacts, require_word_improvement=True)
+        if requires_word_improvement(step) or (step.get("module"), step.get("action")) == ("office", "improve"):
+            validate_office_acceptance(
+                artifacts, require_word_improvement=requires_word_improvement(step) or step.get("action") == "improve"
+            )
     try:
         validate_delivery_review(paths["delivery_review"], workflow, manifest, requirement_map)
     except AutoFlowError as exc:
@@ -2516,6 +2556,8 @@ def route_for_direct(module: str, action: str, format_name: str | None = None, c
     if action not in MODULE_ACTIONS[module]:
         allowed = ", ".join(sorted(MODULE_ACTIONS[module]))
         raise AutoFlowError(f"Unknown direct action {module}.{action}; allowed actions: {allowed}")
+    if module == "office" and action == "improve" and format_name != "word":
+        raise AutoFlowError("office.improve requires format=word")
     if module == "office" and format_name not in OFFICE_FORMATS:
         raise AutoFlowError(
             f"Office direct route requires --format in {', '.join(sorted(OFFICE_FORMATS))}"
@@ -2622,17 +2664,20 @@ def route_for_workflow(
         if step.get("module") == "image":
             routed_capabilities["image"] = image_capabilities_for_step(image, step)
         module_file = (
-            root / "modules" / step["module"] / f"{step.get('format', '')}.md"
+            root / "modules" / "improve.md"
+            if step.get("module") == "office" and step.get("action") == "improve"
+            else root / "modules" / step["module"] / f"{step.get('format', '')}.md"
             if step.get("module") == "office"
             else root / "modules" / f"{step['module']}.md"
         ).resolve()
         module_files = (
             [str((root / "modules" / "office.md").resolve()), str(module_file)]
-            if step.get("module") == "office" else [str(module_file)]
+            if step.get("module") == "office" and step.get("action") != "improve"
+            else [str(module_file)]
         )
         word_improvement = requires_word_improvement(step)
         if word_improvement:
-            module_files.append(str(module_file.with_name("improve.md")))
+            module_files.append(str((root / "modules" / "improve.md").resolve()))
         capture = (
             {
                 "entrypoint": str(root / "scripts" / CAPTURE_ENTRYPOINT),
@@ -2646,7 +2691,10 @@ def route_for_workflow(
             anchor = ACTION_DOC_SECTIONS.get(step["module"], {}).get(action)
             if step["module"] == "task" and action == "research" and step.get("source_policy") == "github_first":
                 anchor = ACTION_DOC_SECTIONS["task"]["build"]
-            action_docs[action] = str(module_file) + (f"#{anchor}" if anchor else "")
+            action_docs[action] = (
+                str((root / "modules" / "improve.md").resolve()) if step["module"] == "office" and action == "improve"
+                else str(module_file) + (f"#{anchor}" if anchor else "")
+            )
         routed_steps.append(
             {
                 "id": step["id"],

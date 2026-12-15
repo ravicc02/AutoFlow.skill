@@ -26,6 +26,8 @@ A = f"{{{DRAWINGML_NS}}}"
 S = f"{{{SPREADSHEET_NS}}}"
 P = f"{{{PRESENTATION_NS}}}"
 REL = f"{{{REL_NS}}}"
+# 页眉页脚引用上的 r:id；该属性在 Relationships 命名空间而非 wordprocessingml 命名空间。
+R_ID = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
 PLACEHOLDER_PATTERNS = (
     re.compile(r"\{\{[^{}]+\}\}"),
     re.compile(r"\[(?:TODO|TBD)\]", re.IGNORECASE),
@@ -67,6 +69,70 @@ DELIVERY_LABEL_PATTERNS = (
     re.compile(r"https?://localhost[:/\d]", re.IGNORECASE),
     re.compile(r"(?:访问地址|测试地址|接口地址)\s*[:：]", re.IGNORECASE),
 )
+
+# ---------------------------------------------------------------------------
+# 目录（TOC）域一致性
+#
+# 目录域有两种常见失真，都是确定性缺陷，不需要语义判断：
+#   1. 缓存条目与当前正文不符（模板自带的目录文本原样留着，不反映增删改后的标题）；
+#   2. 域从未更新（缓存里仍是被删除章节的条目，或缺新增章节的条目）。
+#
+# 识别带 TOC 样式的目录缓存段落，与域指定层级（默认 1–3）的标题做双向比对。
+_TOC_STYLE_RE = re.compile(r"toc\s*[1-9]", re.IGNORECASE)
+_HEADING_STYLE_RE = re.compile(r"heading\s*([1-9])", re.IGNORECASE)
+_TOC_RANGE_RE = re.compile(r'\\o\s+"([1-9])\s*-\s*([1-9])"', re.IGNORECASE)
+# 目录条目的页码后缀：制表符或两个以上空格后跟数字（Word 更新后的结果）。
+_TOC_PAGE_SUFFIX_RE = re.compile(r"(?:\t|\s{2,})\s*\d+\s*$")
+
+
+def toc_consistency(root: ET.Element, style_names: dict[str, str], instructions: str) -> tuple[bool, str]:
+    """对比目录缓存与正文标题；忽略页码、点线和空白，保留标题编号。"""
+    range_match = _TOC_RANGE_RE.search(instructions)
+    first_level, last_level = map(int, range_match.groups()) if range_match else (1, 3)
+    if first_level > last_level:
+        return False, "TOC 域的标题层级范围无效"
+
+    cached: list[str] = []
+    headings: list[str] = []
+    for paragraph in root.iter(f"{W}p"):
+        raw = paragraph_style(paragraph).strip()
+        style = style_names.get(raw, raw).strip()
+        if _TOC_STYLE_RE.fullmatch(style) or _TOC_STYLE_RE.fullmatch(raw):
+            text = paragraph_text_with_tabs(paragraph)
+            if text and text != "目录":
+                cached.append(text)
+        else:
+            match = _HEADING_STYLE_RE.fullmatch(style) or _HEADING_STYLE_RE.fullmatch(raw)
+            if match and first_level <= int(match.group(1)) <= last_level:
+                text = paragraph_text(paragraph)
+                if text:
+                    headings.append(text)
+
+    def identity(text: str) -> str:
+        # 先剥页码后缀（依赖原始制表符），再统一制表符与空白。
+        text = _TOC_PAGE_SUFFIX_RE.sub("", text)
+        text = re.sub(r"\.{2,}|…{2,}", " ", text)
+        return re.sub(r"\s+", "", text)
+
+    cached_ids = {identity(t) for t in cached} - {""}
+    heading_ids = {identity(t) for t in headings} - {""}
+    if not heading_ids and not cached_ids:
+        return True, "no headings or cached entries to compare"
+
+    missing_in_toc = sorted(heading_ids - cached_ids)
+    stale_in_toc = sorted(cached_ids - heading_ids)
+    if missing_in_toc or stale_in_toc:
+        parts = []
+        if missing_in_toc:
+            parts.append("not_in_toc=" + ", ".join(missing_in_toc[:6]))
+        if stale_in_toc:
+            parts.append("stale_toc_entries=" + ", ".join(stale_in_toc[:6]))
+        return False, (
+            f"toc_entries={len(cached_ids)}, headings={len(heading_ids)}; "
+            + "; ".join(parts)
+            + "（目录缓存与实际标题不一致，需在 Word 中更新整个目录域后保存）"
+        )
+    return True, f"toc_entries={len(cached_ids)}, headings={len(heading_ids)}, consistent"
 
 
 def _normalize_heading(text: str) -> str:
@@ -130,6 +196,22 @@ def paragraph_text(paragraph: ET.Element) -> str:
     return "".join(node.text or "" for node in paragraph.iter(f"{W}t")).strip()
 
 
+def paragraph_text_with_tabs(paragraph: ET.Element) -> str:
+    """保留制表符的段落文本。
+
+    目录条目的页码由 ``<w:tab/>`` 与数字 run 组成；``paragraph_text`` 只收 ``w:t``，
+    会把页码直接粘在标题末尾（"1.1 选题背景1"），导致目录比对误判。这里把
+    ``w:tab`` 还原成制表符，供目录一致性检查使用。
+    """
+    pieces: list[str] = []
+    for node in paragraph.iter():
+        if node.tag == f"{W}tab":
+            pieces.append("\t")
+        elif node.tag == f"{W}t":
+            pieces.append(node.text or "")
+    return "".join(pieces).strip()
+
+
 def paragraph_style(paragraph: ET.Element) -> str:
     style = paragraph.find(f"{W}pPr/{W}pStyle")
     return style.get(f"{W}val", "") if style is not None else ""
@@ -143,16 +225,129 @@ def table_shapes(root: ET.Element) -> list[tuple[int, tuple[int, ...]]]:
     return shapes
 
 
+SECTION_GEOMETRY_PARTS = ("pgSz", "pgMar", "cols", "docGrid")
+
+
 def section_settings(root: ET.Element) -> list[dict[str, dict[str, str]]]:
     result: list[dict[str, dict[str, str]]] = []
     for section in root.iter(f"{W}sectPr"):
         record: dict[str, dict[str, str]] = {}
-        for name in ("pgSz", "pgMar", "cols", "docGrid"):
+        for name in SECTION_GEOMETRY_PARTS:
             node = section.find(f"{W}{name}")
             if node is not None:
                 record[name] = {key.split("}")[-1]: value for key, value in sorted(node.attrib.items())}
         result.append(record)
     return result
+
+
+def section_footer_refs(root: ET.Element) -> list[dict[str, str]]:
+    """每个分节实际引用的页眉页脚部件与页码起始值。
+
+    只比对 ``header_footer_parts_preserved``（包内是否存在 headerN/footerN 文件）
+    抓不到「部件还在、分节不再引用它」这种断链：Word 打开后该节页脚就是空白。
+    这里记录每节 ``footerReference``/``headerReference`` 的 r:id 与 ``pgNumType@start``，
+    与模板逐节比对才能发现页码丢失。
+    """
+    result: list[dict[str, str]] = []
+    for section in root.iter(f"{W}sectPr"):
+        record: dict[str, str] = {}
+        for kind in ("footer", "header"):
+            refs = [
+                node.get(f"{R_ID}id", "")
+                for node in section.findall(f"{W}{kind}Reference")
+            ]
+            record[kind] = ",".join(sorted(ref for ref in refs if ref))
+        pg = section.find(f"{W}pgNumType")
+        record["pgNumType"] = (pg.get(f"{W}start", "") if pg is not None else "") or ""
+        result.append(record)
+    return result
+
+
+# 数量候选涵盖不同量词，用于区分同段中可能属于不同对象的统计。
+_CLAIM_COUNT_RE = re.compile(r"(?:全部|共|合计|总计)\s*([0-9]{1,4})\s*(项|条|个|张|款)")
+_ENTRY_ID_RE = re.compile(r"([A-Z]{2,3})-\d{1,3}")
+
+
+def _numbered_table_rows(table: ET.Element) -> tuple[str, int] | None:
+    """表头后的每行首列均为同前缀编号时，返回前缀和数据行数。"""
+    rows = table.findall(f"{W}tr")
+    if len(rows) < 2:
+        return None
+    prefixes: set[str] = set()
+    for row in rows[1:]:
+        cell = row.find(f"{W}tc")
+        match = _ENTRY_ID_RE.fullmatch(paragraph_text(cell)) if cell is not None else None
+        if match is None:
+            return None
+        prefixes.add(match.group(1))
+    return (prefixes.pop(), len(rows) - 1) if len(prefixes) == 1 else None
+
+
+def numeric_claim_consistency(root: ET.Element) -> tuple[bool, str]:
+    """核对编号表前紧邻的单一条目数量声明；多种统计口径留待语义复核。"""
+    body = root.find(f"{W}body")
+    if body is None:
+        return True, "no body"
+
+    lead = ""
+    found: list[str] = []
+    mismatches: list[str] = []
+    ambiguous: list[str] = []
+    for child in body:
+        if child.tag == f"{W}p":
+            lead = paragraph_text(child) or lead
+        elif child.tag == f"{W}tbl":
+            numbered = _numbered_table_rows(child)
+            if numbered:
+                prefix, actual = numbered
+                found.append(f"{prefix}:{actual}")
+                matches = _CLAIM_COUNT_RE.findall(lead)
+                if len(matches) > 1:
+                    ambiguous.append(f"{prefix}- 表前段落有多项数量声明「{lead[:60]}」")
+                elif matches and matches[0][1] in {"项", "条"}:
+                    count, unit = matches[0]
+                    if int(count) != actual:
+                        mismatches.append(f"{prefix}- 表实际 {actual} 行，但前导声明「{lead[:60]}」为 {count} {unit}")
+            lead = ""
+
+    if not found:
+        return True, "no numbered entry tables"
+    evidence = "; ".join(mismatches[:6]) if mismatches else "numbered_tables=" + ", ".join(found)
+    if ambiguous:
+        evidence += "；需语义复核：" + "；".join(ambiguous[:6])
+    return not mismatches, evidence
+
+
+def table_border_issues(root: ET.Element) -> list[dict]:
+    """数据表缺少可见框线的行。
+
+    模板骨架表的末行有时不带 ``tcBorders``；一旦按末行克隆扩展行，新行就会沿袭
+    无边框。把「表内已有多数行有 tcBorders、但个别行整行没有」判为缺陷，
+    既覆盖这类扩展行，也不会误伤模板本来就没有框线的表。
+    """
+    issues: list[dict] = []
+    for index, table in enumerate(root.iter(f"{W}tbl")):
+        rows = table.findall(f"{W}tr")
+        if len(rows) <= 1:
+            continue
+        bordered_rows = 0
+        unbordered: list[int] = []
+        for row_index, row in enumerate(rows):
+            cells = row.findall(f"{W}tc")
+            if not cells:
+                continue
+            has_borders = all(
+                cell.find(f"{W}tcPr/{W}tcBorders") is not None for cell in cells
+            )
+            if has_borders:
+                bordered_rows += 1
+            else:
+                unbordered.append(row_index)
+        # 只有「多数行有边框、少量行没有」才是扩展行缺陷；
+        # 整表无边框（模板无框线设计）不算。
+        if bordered_rows > len(unbordered) and unbordered:
+            issues.append({"table": index, "rows": unbordered, "bordered": bordered_rows})
+    return issues
 
 
 def relationship_errors(archive: zipfile.ZipFile) -> list[str]:
@@ -278,12 +473,16 @@ def inspect_docx(path: Path) -> dict:
                 "full_text": full_text,
                 "has_toc": has_toc_field or any(item["text"] == "目录" for item in records),
                 "has_toc_field": has_toc_field,
+                "toc_consistency": toc_consistency(root, style_names, instructions),
+                "numeric_claims": numeric_claim_consistency(root),
                 "tables": table_shapes(root),
+                "table_border_issues": table_border_issues(root),
                 "code_tables": code_tables,
                 "unboxed_code_count": len(code_paragraphs - covered_code),
                 "comment_hits": comment_hits,
                 "code_styles": ["AutoFlowCode"],
                 "sections": section_settings(root),
+                "section_footer_refs": section_footer_refs(root),
                 "headers": sorted(name for name in names if re.fullmatch(r"word/header\d+\.xml", name)),
                 "footers": sorted(name for name in names if re.fullmatch(r"word/footer\d+\.xml", name)),
                 "relationship_errors": relationship_errors(archive),
@@ -424,10 +623,12 @@ def word_improvement_review(plan: dict, paragraphs: list[dict], document_hash: s
     if review.get("document_sha256") != document_hash:
         return False, "润色复核的 SHA-256 与当前 Word 不一致"
     examples = review.get("examples")
-    if not isinstance(examples, list) or not examples:
-        return False, "润色复核缺少成稿原文、位置和判断依据"
+    if not isinstance(examples, list) or len(examples) < 3:
+        return False, "润色复核 examples 至少 3 条，覆盖开头、结果或结论、本轮改动处"
     texts = [" ".join(p["text"].split()) for p in paragraphs if p["text"]]
     locations = []
+    sections = set()
+    samples = set()
     for sample in examples:
         if not isinstance(sample, dict) or any(
             not isinstance(sample.get(key), str) or not sample[key].strip()
@@ -437,8 +638,82 @@ def word_improvement_review(plan: dict, paragraphs: list[dict], document_hash: s
         excerpt = " ".join(sample["excerpt"].split())
         if not any(excerpt in paragraph for paragraph in texts):
             return False, f"成稿中找不到原文摘录：{sample['location']}"
+        sections.add(sample.get("section") if isinstance(sample.get("section"), str) else "")
+        samples.add((sample["location"], excerpt))
         locations.append(sample["location"])
-    return True, "已对照当前成稿核对：" + "、".join(locations)
+    if not {"opening", "result", "revision"}.issubset(sections) or len(samples) < 3:
+        return False, "examples 须为不同抽核记录，section 覆盖 opening、result、revision"
+
+    def records(key: str, minimum: int, fields: tuple[str, ...]) -> list[dict] | None:
+        items = review.get(key)
+        if not isinstance(items, list) or len(items) < minimum:
+            return None
+        if any(not isinstance(item, dict) or any(
+            not isinstance(item.get(field), str) or not item[field].strip() for field in fields
+        ) for item in items):
+            return None
+        return items
+
+    numbers = records("number_crosscheck", 3, ("name", "value", "evidence_source"))
+    if numbers is None or len({item["name"] for item in numbers}) < 3:
+        return False, "number_crosscheck 至少 3 个不同结构性数字，含 name、value、locations、evidence_source"
+    for item in numbers:
+        positions = item.get("locations")
+        if (not isinstance(positions, list) or not positions
+                or any(not isinstance(p, str) or not p.strip() for p in positions)):
+            return False, "number_crosscheck 每项须记录全部出现位置 → 证据来源"
+    figures = records("figure_audit", 2, ("figure", "location", "actual_content", "caption", "assessment", "status"))
+    if figures is None or len({item["figure"] for item in figures}) < 2:
+        return False, "figure_audit 至少 2 张不同图，须写画面实际内容 → 题注/说明是否一致"
+    if sum(p.get("drawing_count", 0) for p in paragraphs) < 2:
+        return False, "figure_audit 的两张图须实际存在于当前 Word"
+    for item in figures:
+        if item.get("status") != "passed" or not any(
+            " ".join(item["caption"].split()) in text for text in texts
+        ):
+            return False, "figure_audit 存在未通过项或成稿中不存在的题注"
+
+    source_name, report_name = review.get("source_document"), review.get("improve_report")
+    if not all(isinstance(name, str) and name.strip() and Path(name).is_absolute()
+               for name in (source_name, report_name)):
+        return False, "improve.report 和 source_document 须为可回读的绝对文件路径"
+    source, report_path = Path(source_name), Path(report_name)
+    if not source.is_file() or source.suffix.lower() != ".docx":
+        return False, "source_document 初稿快照不存在"
+    try:
+        improvement = json.loads(report_path.read_text(encoding="utf-8"))
+        source_hash = sha256(source)
+    except (OSError, ValueError, UnicodeError) as exc:
+        return False, f"无法读取 improve.report 或初稿：{exc}"
+    if not isinstance(improvement, dict):
+        return False, "improve.report 必须是 JSON 对象"
+    if improvement.get("source_document_sha256") != source_hash:
+        return False, "improve.report source_document_sha256 与初稿不一致"
+    if improvement.get("polished_document_sha256") != document_hash:
+        return False, "improve.report polished_document_sha256 与当前成稿不一致"
+    for key in ("revisions", "term_table", "number_crosscheck", "figure_audit", "unresolved_items"):
+        if not isinstance(improvement.get(key), list):
+            return False, f"improve.report 缺少 {key} 数组"
+    if improvement["unresolved_items"]:
+        return False, "improve.report unresolved_items 非空，不得标记 passed"
+    if improvement["number_crosscheck"] != numbers or improvement["figure_audit"] != figures:
+        return False, "improve.report 的数字/图文对照与 word_improvement_review 不一致"
+    for revision in improvement["revisions"]:
+        if not isinstance(revision, dict) or any(
+            not isinstance(revision.get(key), str) or not revision[key].strip()
+            for key in ("location", "reason")
+        ) or any(not isinstance(revision.get(key), str) for key in ("before", "after")):
+            return False, "revisions 每项须记录 location、before、after、reason"
+        if revision.get("kind") == "number" and any(
+            not isinstance(revision.get(key), str) or not revision[key].strip()
+            for key in ("old_value", "new_value", "evidence_source")
+        ):
+            return False, "数字修订须记录 old_value、new_value、evidence_source"
+    for term in improvement["term_table"]:
+        if (not isinstance(term, dict) or not isinstance(term.get("term"), str) or not term["term"].strip()
+                or not isinstance(term.get("variants"), list) or not isinstance(term.get("locations"), list)):
+            return False, "term_table 每项须记录 term、variants、locations"
+    return True, f"已对照当前成稿核对：{'、'.join(locations)}；数字 {len(numbers)} 项；图 {len(figures)} 张"
 
 
 def validate(
@@ -454,12 +729,16 @@ def validate(
     template_info = inspect(template, format_name) if template is not None else None
     document_hash = sha256(document)
     checks: list[dict] = []
+    improvement_review = None
 
     if format_name == "word":
         full_text = document_info["full_text"]
-        if plan.get("require_word_improvement") is True:
+        if plan.get("require_word_improvement") is True or "word_improvement_review" in plan:
             passed, evidence = word_improvement_review(plan, document_info["paragraphs"], document_hash)
             checks.append(check("word_improvement_review", passed, evidence))
+            if passed:
+                improvement_review = dict(plan["word_improvement_review"])
+                improvement_review["improve_report_sha256"] = sha256(Path(improvement_review["improve_report"]))
         # 字面占位符（{{x}}、[TODO]、TBD、"请在此处填写"、目录域提示）是确定性结构问题，保留硬判。
         placeholder_hits = [pattern.pattern for pattern in PLACEHOLDER_PATTERNS if pattern.search(full_text)]
         checks.append(check("no_unresolved_placeholders", not placeholder_hits, f"matched={placeholder_hits or 'none'}"))
@@ -648,6 +927,31 @@ def validate(
                 labels = [label for _, label in captions]
                 checks.append(check("caption_numbers_unique", len(labels) == len(set(labels)), f"labels={labels}"))
 
+        # 表格缺框线是包内结构问题，不依赖模板比对：模板骨架末行本来就可能没有
+        # tcBorders，按末行克隆出的扩展行会整行丢框。整表无框线的设计不在此判失败。
+        # 目录域存在也不等于目录内容正确：模板自带的缓存条目会原样留在成稿里
+        # （仍列被删除的章节、缺新增章节）。只要成稿含目录域就核对缓存与标题。
+        if document_info.get("has_toc_field") and plan.get("require_toc_consistency", True):
+            checks.append(check("toc_matches_headings", *document_info["toc_consistency"]))
+
+        # 正文声明的「全部 N 项」与对应编号表的实际行数是否自洽。
+        # 附录标题写 84 项、表里只有 55 行这类数字失真属确定性错误。
+        if plan.get("require_numeric_consistency", True):
+            checks.append(check("numeric_claims_match_tables", *document_info["numeric_claims"]))
+
+        border_issues = document_info["table_border_issues"]
+        if border_issues:
+            checks.append(
+                check(
+                    "table_borders_complete",
+                    False,
+                    "缺框线的表/行: "
+                    + "; ".join(f"table#{item['table']} rows={item['rows']}" for item in border_issues[:8]),
+                )
+            )
+        else:
+            checks.append(check("table_borders_complete", True, "所有数据表各行均有单元格框线"))
+
         if template is not None:
             assert template_info is not None
             checks.append(check("output_does_not_overwrite_template", document.resolve() != template.resolve(), str(template.resolve())))
@@ -685,6 +989,16 @@ def validate(
                     f"headers={document_info['headers']}, footers={document_info['footers']}",
                 )
             )
+            # 页脚部件存在 ≠ 分节仍在引用它。模板节 1/2 的 footerReference 一旦在
+            # “删除说明段”时被连带清掉，页脚文件还在、正文却整段没有页码。
+            if plan.get("preserve_footer_references", True):
+                checks.append(
+                    check(
+                        "footer_references_preserved",
+                        document_info["section_footer_refs"] == template_info["section_footer_refs"],
+                        f"template={template_info['section_footer_refs']}, output={document_info['section_footer_refs']}",
+                    )
+                )
             if plan.get("require_toc_if_template_has_toc", True) and template_info["has_toc"]:
                 checks.append(check("toc_preserved", document_info["has_toc"], "Template contains a TOC"))
 
@@ -751,6 +1065,7 @@ def validate(
             "engine": (engine_report or {}).get("engine", {}).get("name", ""),
         },
         "checks": checks,
+        **({"word_improvement_review": improvement_review} if improvement_review is not None else {}),
         "overall_pass": overall_pass,
     }
 

@@ -31,7 +31,8 @@
       "inputs": ["request", "task.result", "image.assets"],
       "outputs": [
         "office.document",
-        "office.validation"
+        "office.validation",
+        "improve.report"
       ],
       "validator": "office_acceptance",
       "format": "word"
