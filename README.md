@@ -27,8 +27,7 @@
 
 ## 本地设置
 
-运行 `python scripts/settings_web.py`，打开终端输出的 `http://127.0.0.1:8765/`。
-设置页可以修改模型与上游、批量参考图改图的模型/4K 尺寸/回退/重试、安装或删除 GitHub Skill，并显式选择 Word 编写后端。密钥只显示是否已配置，留空保存不会覆盖旧值；`.env` 与 `user_skills/` 不会进入 Git。安装仅接受 GitHub HTTPS 克隆地址，要求仓库含 `SKILL.md` 或 `skills.md`，不执行克隆仓库的脚本。Word 公共校验仍由 officecli 执行。
+参照 [.env.example](.env.example) 编辑 Skill 根目录的 `.env`，配置生图上游、参考图编辑参数和 `WORD_AUTHORING_SKILL`。用 `python scripts/autoflow.py env-check --json` 检查脱敏配置。`.env` 与 `user_skills/` 不会进入 Git。
 
 ## 效果总览
 
@@ -62,6 +61,9 @@ python scripts/capture_frontend_screenshots.py --config <capture-plan.json> --ou
 应用、终端与 IDE 配图默认走 [`image.ai`](modules/image.md#生图规范)，以实际记录为运行结果的依据。[Windows 与 Linux 终端图](modules/image.md#终端配图)复用固定底图；VMware 只是 Linux 默认画面风格。每次生图携带用户名与带时区的出图时间。
 
 ```bash
+python scripts/validate_prompt.py --config <prompt-config.json> --mode structure
+# Agent 依据“提示词结构规范”逐图自检，通过后再继续
+python scripts/autoflow.py env-check --json
 python scripts/generate_images.py --config <prompt-config.json>
 ```
 
@@ -159,7 +161,7 @@ AutoFlow 默认内置以下四个插件，用户可自行添加更多：
 ## 常见问题
 
 - `capabilities` 显示缺失：先按 [环境初始化](references/init.md) 安装对应依赖，再重新检查。
-- AI 路由被阻塞：仅由用户配置 `.env` 的 `BASEURL`、`APIKEY` 和可选 `VALIDATOR_*`；不要伪造图片。
+- AI 路由被阻塞：仅由用户配置 `.env` 的 `BASEURL`、`APIKEY`；不要伪造图片。
 - 浏览器截图失败：确认本地应用可访问，安装 `playwright` 后执行 `python -m playwright install chromium`。
 - Mermaid 或 D2 不可用：安装对应 CLI，并用 `autoflow.py capabilities --json` 确认渲染器已被识别。
 - Office 校验失败：用 `officecli validate` 和 `officecli view <file> issues --json` 定位问题，再运行 `office_engine.py` 与 `validate_office.py`。

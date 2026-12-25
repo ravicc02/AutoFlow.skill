@@ -1,0 +1,35 @@
+{
+  "$schema": "autoflow/facts/1.0",
+  "workflow_id": "af-example",
+  "facts": [
+    {
+      "id": "environment.emulator",
+      "value": "Lab30 AVD (Android 11 / API 30, x86_64)",
+      "source": "实操记录 task.result"
+    },
+    {
+      "id": "environment.os",
+      "value": "Ubuntu 22.04 LTS",
+      "source": "实操记录 task.result"
+    },
+    {
+      "id": "identity.username",
+      "value": "student01",
+      "source": "会话身份记录"
+    },
+    {
+      "id": "result.total_records",
+      "value": 128,
+      "source": "verify_stats.py 日志"
+    }
+  ],
+  "forbidden_aliases": [
+    "夜神",
+    "MuMu",
+    "NoxPlayer"
+  ],
+  "forbidden_phrases": [
+    "指导书独立图片对象"
+  ],
+  "notes": "PLAN_STOP 前建立；多文档 deliverables 共享本表。forbidden_aliases/forbidden_phrases 在正文、图注、页眉页脚、附录任一处命中即 hard fail。事实变更走 revise，受影响文档标记 stale。"
+}

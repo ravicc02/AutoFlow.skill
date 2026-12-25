@@ -38,6 +38,8 @@ FORBIDDEN_DIRS = {
     ".vscode",
     "coverage",
     "htmlcov",
+    ".autoflow",
+    ".newmax",
 }
 FORBIDDEN_NAMES = {
     ".env",
@@ -55,7 +57,7 @@ FORBIDDEN_NAMES = {
     "requirement_map.json",
     "workflow.json",
 }
-FORBIDDEN_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".pyc", ".pyo", ".exe", ".dll", ".so", ".dylib", ".class", ".o", ".obj")
+FORBIDDEN_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".pyc", ".pyo", ".exe", ".dll", ".so", ".dylib", ".class", ".o", ".obj", ".bak", ".tmp", ".swp")
 FORBIDDEN_NAME_GLOBS = ("*_manifest.json", "*.manifest.json", "*.plan.json")
 
 

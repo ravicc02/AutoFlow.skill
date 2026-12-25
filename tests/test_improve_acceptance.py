@@ -136,6 +136,49 @@ class ImproveAcceptanceTests(unittest.TestCase):
             self.assertFalse(passed)
             self.assertIn("figure_audit", evidence)
 
+    def rebuild_with_images(self, drawings: int, figure_count: int, number_count: int):
+        """重建成稿（drawings 张图、图注齐全）与对应复核记录，用于抽样缩放测试。"""
+        captions = [f"图{i} 操作界面{i}" for i in range(1, figure_count + 1)]
+        text = (
+            "开头内容。结果包含 12 项。本轮改动完成。" + "。".join(captions) + "。"
+        )
+        write_docx(self.document, text, drawings=drawings)
+        self.figures = [
+            {"figure": f"图{i}", "location": f"第 {i + 1} 页", "actual_content": f"操作界面{i}",
+             "caption": captions[i - 1], "assessment": "画面内容与题注一致", "status": "passed"}
+            for i in range(1, figure_count + 1)
+        ]
+        self.numbers = [
+            {"name": f"结构性数字{i}", "value": str(i), "locations": [f"正文第{i}处"],
+             "evidence_source": f"run.log 第 {i} 项"}
+            for i in range(1, number_count + 1)
+        ]
+        self.save_report()
+        return dict(self.review, document_sha256=sha256(self.document),
+                    number_crosscheck=self.numbers, figure_audit=self.figures)
+
+    def test_figure_audit_scales_with_image_total(self):
+        # 10 张图要求 figure_audit >= max(2, ceil(10*0.5)) = 5，只核 2 张必须失败。
+        review = self.rebuild_with_images(drawings=10, figure_count=2, number_count=3)
+        passed, evidence = self.check(review)
+        self.assertFalse(passed)
+        self.assertIn("figure_audit 至少 5 张", evidence)
+        review = self.rebuild_with_images(drawings=10, figure_count=5, number_count=3)
+        passed, evidence = self.check(review)
+        self.assertTrue(passed, evidence)
+        self.assertIn("图 5 张", evidence)
+
+    def test_number_crosscheck_scales_with_image_total(self):
+        # 20 张图要求数字核对 >= max(3, ceil(20*0.25)) = 5，只核 3 项必须失败。
+        review = self.rebuild_with_images(drawings=20, figure_count=10, number_count=3)
+        passed, evidence = self.check(review)
+        self.assertFalse(passed)
+        self.assertIn("number_crosscheck 至少 5 个", evidence)
+        review = self.rebuild_with_images(drawings=20, figure_count=10, number_count=5)
+        passed, evidence = self.check(review)
+        self.assertTrue(passed, evidence)
+        self.assertIn("数字 5 项；图 10 张", evidence)
+
     def test_complete_report_passes(self):
         passed, evidence = self.check()
         self.assertTrue(passed, evidence)

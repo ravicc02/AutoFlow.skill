@@ -4,15 +4,33 @@
   "type": "tool",
   "role": "engine",
   "capabilities": {
-    "office-word": {"description": "DOCX create/inspect/edit/validate via the officecli binary"},
-    "office-ppt": {"description": "PPTX create/inspect/edit/validate via the officecli binary"},
-    "office-excel": {"description": "XLSX create/inspect/edit/validate via the officecli binary"}
+    "office-word": {
+      "description": "DOCX create/inspect/edit/validate via the officecli binary"
+    },
+    "office-ppt": {
+      "description": "PPTX create/inspect/edit/validate via the officecli binary"
+    },
+    "office-excel": {
+      "description": "XLSX create/inspect/edit/validate via the officecli binary"
+    }
   },
-  "check": {"entry": "scripts/check.py", "runtime": "python"},
+  "check": {
+    "entry": "scripts/check.py",
+    "runtime": "python"
+  },
   "upstream": "https://d.officecli.ai",
   "revision": "1.0.144",
   "license": "Proprietary",
-  "self_contained": true,
+  "self_contained": false,
   "external_user_skill_required": false,
-  "source_checkout_required": false
+  "source_checkout_required": false,
+  "external_dependencies": [
+    {
+      "name": "officecli",
+      "kind": "binary",
+      "required_on_path": true,
+      "version_requirement": "需用户预装（skill 不自带二进制；以 officecli --version 可运行为准，文档未锁定具体版本）",
+      "install": "见 integrations/officecli/SKILL.md 的平台安装说明，安装须用户批准"
+    }
+  ]
 }

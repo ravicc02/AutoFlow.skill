@@ -24,7 +24,7 @@ Retain the manifest. It must show matching folder/archive listings, per-file has
 
 At PLAN_STOP, run `package_submission.py --config .autoflow/intermediate/plans/package.json --validate-plan`. This checks path containment and requirement mappings without requiring source artifacts that downstream steps have not produced yet.
 
-Reject missing files, duplicate archive paths, symbolic links, secrets, caches, temporary outputs, nested copies of the package itself, and names that violate the request. If an input changes after packaging, revise the package step instead of testing or patching the published folder.
+Reject missing files, duplicate archive paths, symbolic links, secrets, caches, temporary outputs (`*.bak`, `*.tmp`, lock files such as `~$*`/`*.lock` anywhere in `submit/`), nested copies of the package itself, and names that violate the request. In multi-document runs every deliverable must be current (none `stale` after a sibling revise), and a PDF beside its docx must be registered from the same hash version as the final docx — a stale PDF fails packaging/delivery. Only the `current_candidate` pointer's version is packaged; superseded candidates stay archived outside `submit/`. If an input changes after packaging, revise the package step instead of testing or patching the published folder.
 
 The handoff must be reproducible, reversible where applicable, and explicit
 about what was verified.

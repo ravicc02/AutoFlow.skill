@@ -3,7 +3,9 @@
   "format": "word",
   "mode": "fill",
   "authoring_backend": "minimaxdocx",
-  "requirement_ids": ["R2"],
+  "requirement_ids": [
+    "R2"
+  ],
   "template_path": "C:/assignment/template.docx",
   "minimum_image_count": 4,
   "require_caption_pairing": true,
@@ -32,6 +34,41 @@
   },
   "visual_review": {
     "status": "passed",
-    "evidence": "渲染全部页面，无溢出、空白页、断图或异常分页。"
-  }
+    "evidence": "PDF 第1页封面标题完整；第2页目录含全部一级标题、无已删章节；第3-10页每页页脚有页码，图1-1至图4-1题注与画面一致，无溢出/断图。"
+  },
+  "planned_figures": [
+    {
+      "id": "F1",
+      "requirement_ids": [
+        "R2"
+      ],
+      "route": "ai",
+      "expected_caption": "图1-1 系统架构"
+    },
+    {
+      "id": "F2",
+      "requirement_ids": [
+        "R2"
+      ],
+      "route": "ai",
+      "expected_caption": "图2-1 运行结果"
+    },
+    {
+      "id": "F3",
+      "requirement_ids": [
+        "R2"
+      ],
+      "route": "diagram",
+      "expected_caption": "图3-1 数据流图"
+    },
+    {
+      "id": "F4",
+      "requirement_ids": [
+        "R2"
+      ],
+      "route": "chart",
+      "expected_caption": "图4-1 性能对比"
+    }
+  ],
+  "disabled_hard_checks": []
 }

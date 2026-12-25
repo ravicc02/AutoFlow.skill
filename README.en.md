@@ -57,6 +57,9 @@ python scripts/capture_frontend_screenshots.py --config <capture-plan.json> --ou
 Application, terminal, and IDE illustrations use [`image.ai`](modules/image.md#生图规范) by default. Use actual run records for depicted results and reuse matching originals when requested. [Windows and Linux terminal images](modules/image.md#终端配图) reuse fixed references; VMware is only the default visual style for Linux. Image requests include a username and a timestamp with timezone.
 
 ```bash
+python scripts/validate_prompt.py --config <prompt-config.json> --mode structure
+# The Agent must review each prompt against 提示词结构规范 before continuing.
+python scripts/autoflow.py env-check --json
 python scripts/generate_images.py --config <prompt-config.json>
 ```
 
@@ -156,7 +159,7 @@ AutoFlow ships with the following four plugins by default; users can add more:
 ## FAQ
 
 - `capabilities` shows missing: install the required dependencies per [Environment Setup](references/init.md), then re-check.
-- AI routing is blocked: only the user configures `.env` with `BASEURL`, `APIKEY`, and optional `VALIDATOR_*`; never fabricate images.
+- AI routing is blocked: only the user configures `.env` with `BASEURL` and `APIKEY`; never fabricate images.
 - Browser capture fails: confirm the local app is reachable, install `playwright`, then run `python -m playwright install chromium`.
 - Mermaid or D2 unavailable: install the corresponding CLI and confirm the renderer via `autoflow.py capabilities --json`.
 - Office validation fails: use `officecli validate` and `officecli view <file> issues --json` to locate the problem, then run `office_engine.py` and `validate_office.py`.

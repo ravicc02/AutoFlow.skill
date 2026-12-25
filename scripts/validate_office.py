@@ -3,10 +3,12 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import posixpath
 import re
 import sys
 import zipfile
+from collections import Counter, defaultdict
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
@@ -69,6 +71,49 @@ DELIVERY_LABEL_PATTERNS = (
     re.compile(r"https?://localhost[:/\d]", re.IGNORECASE),
     re.compile(r"(?:访问地址|测试地址|接口地址)\s*[:：]", re.IGNORECASE),
 )
+# 内部口径词：制作过程的术语不应出现在交付正文里（120 test 实测「指导书独立图片对象」
+# 被写进正文）。命中即硬失败；plan.internal_terms 可追加，
+# plan.allow_internal_terms=true 可整体关闭（例如报告本身在讨论写作规范时）。
+DEFAULT_INTERNAL_TERMS = (
+    "指导书独立图片对象",
+    "独立图片对象",
+    "图前说明：",
+    "图前说明",
+    "第一人称",
+    "内部口径",
+    "验收脚本",
+    "figure_audit",
+    "word_improvement_review",
+    "outline_coverage",
+    "planned_figures",
+    "forbidden_aliases",
+)
+# 结果/总结类标题只有标题、没有正文是确定性空壳缺陷（120 test 实测）。
+HEADING_CONTENT_KEYWORDS = (
+    "实验结果",
+    "结果报告",
+    "结果分析",
+    "结果讨论",
+    "实验总结",
+    "总结",
+    "实验结论",
+    "结论与展望",
+    "心得体会",
+)
+HEADING_MIN_CONTENT_CHARS = 50
+# visual_review 证据必须带页码级定位，套话（「全部页面已检查」）不算证据。
+PAGE_EVIDENCE_RE = re.compile(r"第?\d+\s*页|\bpage\s*\d+|\bp\.\s*\d+", re.IGNORECASE)
+# 内容硬指标默认值（plan 显式设置优先，新字段均可选）：
+# 正文至少 1000 字（763 字短报告曾通过验收）；图片至多 80 张
+# （整本指导书塞入 media=124/份曾通过验收）。
+DEFAULT_MINIMUM_BODY_CHARS = 1000
+DEFAULT_MAXIMUM_IMAGE_COUNT = 80
+# 重复图片哈希：引用数 >=5 且「超出首次出现的重复占比」>40% 才判失败。
+# 阈值取 40% 是为了容忍校徽、同一界面在不同章节的少量合理复用；
+# 超过四成图位是重复内容，基本可判定为凑图/误插（同一张图反复贴）。
+DEFAULT_MAX_DUPLICATE_IMAGE_RATIO = 0.4
+# 章节图分布：图总数 >=10 时单章占比 >70% 判失败（47/53 图堆一章曾通过验收）。
+DEFAULT_MAX_CHAPTER_FIGURE_RATIO = 0.7
 
 # ---------------------------------------------------------------------------
 # 目录（TOC）域一致性
@@ -139,8 +184,10 @@ def _normalize_heading(text: str) -> str:
     """去掉编号前缀（如 "1 "、"3.2 "、"A.1 "）和空白，用于与清单条目比对。"""
     stripped = re.sub(r"^[0-9A-Za-z]+(?:[.．、][0-9A-Za-z]+)*[.．、]?\s*", "", text or "")
     return re.sub(r"[\s　:：·.。、-]+", "", stripped).casefold()
-# 图注：以“图 N 标题”开头；排除“图 N 中/里/所…”这类正文引子句（它们是分析段，不是图注）。
-CAPTION_RE = re.compile(r"^\s*图\s*([0-9]+(?:[-.]\d+)*)\s+(?![中里所示，,。.])")
+# 图注：以“图 N 标题”开头（分隔可为空格、冒号或顿号；裸标签“图 N”也算图注，
+# 以便检出题文为空）；排除“图 N 中/里/所…”这类正文引子句（它们是分析段，不是图注）。
+CAPTION_RE = re.compile(r"^\s*图\s*([0-9]+(?:[-.]\d+)*)(?:\s*[:：.、]\s*|\s+|\s*$)(?![中里所示，,。.])")
+EVIDENCE_HEADING_RE = re.compile(r"运行证据|实证截图|截图合集|截图汇总|运行截图|证据汇总|证据索引|证据链|运行实录|实测记录")
 
 
 class ValidationFailure(RuntimeError):
@@ -167,6 +214,9 @@ def load_plan(path: Path | None) -> dict:
     schema = data.get("$schema")
     if schema and schema != "autoflow/office-plan/1.0":
         raise ValidationFailure("Office plan must use autoflow/office-plan/1.0")
+    coverage = data.get("outline_coverage")
+    if isinstance(coverage, str) and coverage.strip():
+        data["outline_coverage"] = str((path.parent / coverage).resolve())
     return data
 
 
@@ -409,6 +459,20 @@ def _open_archive(path: Path, suffix: str) -> zipfile.ZipFile:
     return archive
 
 
+def embedded_image_hashes(archive: zipfile.ZipFile) -> dict[str, str]:
+    rels = "word/_rels/document.xml.rels"
+    if rels not in archive.namelist():
+        return {}
+    hashes = {}
+    for rel in ET.fromstring(archive.read(rels)):
+        if rel.get("TargetMode") == "External" or not rel.get("Type", "").endswith("/image"):
+            continue
+        target = posixpath.normpath(posixpath.join("word", rel.get("Target", ""))).lstrip("/")
+        if target in archive.NameToInfo:
+            hashes[rel.get("Id")] = hashlib.sha256(archive.read(target)).hexdigest()
+    return hashes
+
+
 def inspect_docx(path: Path) -> dict:
     try:
         with _open_archive(path, ".docx") as archive:
@@ -419,15 +483,27 @@ def inspect_docx(path: Path) -> dict:
                 raise ValidationFailure("DOCX is missing required parts: " + ", ".join(sorted(missing)))
             root = ET.fromstring(archive.read("word/document.xml"))
             style_names = style_display_names(archive)
+            image_hashes = embedded_image_hashes(archive)
             paragraphs = list(root.iter(f"{W}p"))
             records = []
             for paragraph in paragraphs:
-                drawing_count = len(list(paragraph.iter(f"{W}drawing"))) + len(list(paragraph.iter(f"{W}pict")))
+                drawings = list(paragraph.iter(f"{W}drawing")) + list(paragraph.iter(f"{W}pict"))
+                raw_style = paragraph_style(paragraph)
+                style = style_names.get(raw_style, raw_style)
+                heading = _HEADING_STYLE_RE.fullmatch(style) or _HEADING_STYLE_RE.fullmatch(raw_style)
+                hashes = []
+                for drawing in drawings:
+                    for image in drawing.iter():
+                        if image.tag in (f"{A}blip", "{urn:schemas-microsoft-com:vml}imagedata"):
+                            rid = image.get(f"{R_ID}embed") or image.get(f"{R_ID}id")
+                            hashes.append(image_hashes.get(rid, ""))
                 records.append(
                     {
                         "text": paragraph_text(paragraph),
-                        "style": style_names.get(paragraph_style(paragraph), paragraph_style(paragraph)),
-                        "drawing_count": drawing_count,
+                        "style": style,
+                        "level": int(heading.group(1)) if heading else None,
+                        "drawing_count": len(drawings),
+                        "image_hashes": hashes,
                     }
                 )
             full_text = "\n".join(item["text"] for item in records if item["text"])
@@ -456,21 +532,36 @@ def inspect_docx(path: Path) -> dict:
                     covered_code.update(cell_paragraphs)
             instructions = " ".join(node.text or "" for node in root.iter(f"{W}instrText"))
             has_toc_field = "TOC" in instructions.upper()
-            # 标题层级：识别 Heading 1/2 或“1（3）标题”式编号段落，供目录结构检查使用。
-            headings = []
-            for item in records:
-                text = (item["text"] or "").strip()
-                style_key = (item["style"] or "").casefold()
-                level = None
-                if style_key.startswith("heading"):
-                    digits = "".join(ch for ch in style_key if ch.isdigit())
-                    level = int(digits) if digits else None
-                if level is not None and text:
-                    headings.append({"level": level, "text": text})
+            headings = [{"level": p["level"], "text": p["text"]} for p in records if p["level"] and p["text"]]
+            header_parts = sorted(name for name in names if re.fullmatch(r"word/header\d+\.xml", name))
+            footer_parts = sorted(name for name in names if re.fullmatch(r"word/footer\d+\.xml", name))
+            # 页眉页脚文本也要进全文检查范围：别名/内部术语藏在页眉页脚同样是交付缺陷。
+            header_footer_texts = []
+            for part_name in header_parts + footer_parts:
+                try:
+                    part_root = ET.fromstring(archive.read(part_name))
+                except ET.ParseError:
+                    continue
+                header_footer_texts.extend(
+                    text for text in (paragraph_text(p) for p in part_root.iter(f"{W}p")) if text
+                )
+            header_footer_text = "\n".join(header_footer_texts)
+            # 包内嵌 media 部件清单：整本指导书塞入时 drawing 数未必同步膨胀，
+            # media 部件数是独立的硬指标（120 test 实测 media=124/份）。
+            media_parts = sorted(
+                name for name in names if name.startswith("word/media/") and not name.endswith("/")
+            )
+            media_hashes = [hashlib.sha256(archive.read(name)).hexdigest() for name in media_parts]
             return {
                 "paragraphs": records,
                 "headings": headings,
+                "body_figures": word_outline_inventory(records),
                 "full_text": full_text,
+                "header_footer_text": header_footer_text,
+                "search_text": "\n".join(part for part in (full_text, header_footer_text) if part),
+                "media_parts": media_parts,
+                "media_count": len(media_parts),
+                "media_hashes": media_hashes,
                 "has_toc": has_toc_field or any(item["text"] == "目录" for item in records),
                 "has_toc_field": has_toc_field,
                 "toc_consistency": toc_consistency(root, style_names, instructions),
@@ -483,8 +574,8 @@ def inspect_docx(path: Path) -> dict:
                 "code_styles": ["AutoFlowCode"],
                 "sections": section_settings(root),
                 "section_footer_refs": section_footer_refs(root),
-                "headers": sorted(name for name in names if re.fullmatch(r"word/header\d+\.xml", name)),
-                "footers": sorted(name for name in names if re.fullmatch(r"word/footer\d+\.xml", name)),
+                "headers": header_parts,
+                "footers": footer_parts,
                 "relationship_errors": relationship_errors(archive),
             }
     except (zipfile.BadZipFile, ET.ParseError) as exc:
@@ -598,6 +689,176 @@ def advisory(name: str, clean: bool, evidence: str) -> dict:
     }
 
 
+def outline_text(value: object) -> str:
+    return " ".join(value.split()) if isinstance(value, str) else ""
+
+
+def word_outline_inventory(paragraphs: list[dict]) -> list[dict]:
+    """Bind each body image to the nearest heading and the adjacent caption below it."""
+    heading = chapter = ""
+    figures = []
+    for i, paragraph in enumerate(paragraphs):
+        if paragraph["level"] and paragraph["text"]:
+            heading = outline_text(paragraph["text"])
+            if paragraph["level"] == 1:
+                chapter = heading
+        if not heading or not paragraph["image_hashes"]:
+            continue  # Front matter such as the cover logo is outside the body plan.
+        caption = ""
+        for following in paragraphs[i + 1:i + 4]:
+            if following["level"] or following["drawing_count"]:
+                break
+            if following["text"]:
+                if CAPTION_RE.match(following["text"]):
+                    caption = outline_text(following["text"])
+                break
+        figures.extend({"sha256": digest, "heading": heading, "chapter": chapter, "caption": caption}
+                       for digest in paragraph["image_hashes"])
+    return figures
+
+
+def needs_word_outline(document_info: dict) -> bool:
+    """Apply by default to structured reports with a TOC or illustrated chapters."""
+    return document_info["has_toc_field"] or (
+        len([h for h in document_info["headings"] if h["level"] == 1]) >= 2
+        and bool(document_info["body_figures"])
+    )
+
+
+def outline_candidates(document_info: dict) -> list[str]:
+    """An appendix that only points readers to the body is a legitimate index."""
+    candidates = []
+    appendix = False
+    for h in document_info["headings"]:
+        title = outline_text(h["text"])
+        if h["level"] == 1:
+            appendix = title.startswith("附录")
+        if h["level"] <= 3 and EVIDENCE_HEADING_RE.search(title):
+            if appendix and title.endswith("证据索引") and not any(
+                title in (fig["heading"], fig["chapter"]) for fig in document_info["body_figures"]
+            ):
+                continue
+            candidates.append(title)
+    return candidates
+
+
+def validate_word_outline(document_info: dict, document_hash: str, plan: dict) -> tuple[list[dict], dict | None]:
+    """Compare the saved plan with the current body, then check the semantic review record."""
+    required = plan.get("require_outline_review") is True
+    if not required and "outline_coverage" not in plan and "outline_structure_review" not in plan:
+        return [], None
+    path = plan.get("outline_coverage")
+    try:
+        if not outline_text(path):
+            raise ValueError("缺少 outline_coverage.json 路径")
+        coverage_path = Path(path).resolve()
+        raw = coverage_path.read_bytes()
+        coverage = json.loads(raw.decode("utf-8-sig"))
+        if not isinstance(coverage, dict):
+            raise ValueError("outline_coverage.json 必须是对象")
+    except (OSError, ValueError) as exc:
+        return [check("outline_coverage", False, str(exc))], None
+
+    coverage_hash = hashlib.sha256(raw).hexdigest()
+    source = coverage.get("outline_source")
+    errors = []
+    if source not in ("authored", "fixed"):
+        errors.append("outline_source 必须是 authored 或 fixed")
+    if source == "fixed" and not outline_text(coverage.get("outline_fixed_reason")):
+        errors.append("fixed 缺少 outline_fixed_reason（明确指定的章节及出处）")
+
+    actual = [(h["level"], outline_text(h["text"])) for h in document_info["headings"]]
+    counts = Counter(title for _, title in actual)
+    planned = coverage.get("headings")
+    if (not isinstance(planned, list) or not planned or any(
+            not isinstance(h, dict) or type(h.get("level")) is not int or not 1 <= h["level"] <= 9
+            or not outline_text(h.get("text")) for h in planned)):
+        errors.append("headings 必须列出有层级和完整标题的正文目录")
+    else:
+        expected = [(h["level"], outline_text(h["text"])) for h in planned]
+        if actual != expected:
+            missing = list((Counter(expected) - Counter(actual)).elements())
+            extra = list((Counter(actual) - Counter(expected)).elements())
+            errors.append(f"成稿标题或顺序偏离计划，缺少={missing}，额外={extra}")
+
+    requirements = coverage.get("coverage")
+    ids = set()
+    if not isinstance(requirements, list) or not requirements:
+        errors.append("coverage 缺少必含项与落点的映射")
+    else:
+        for item in requirements:
+            rid = outline_text(item.get("id")) if isinstance(item, dict) else ""
+            targets = item.get("target_headings") if isinstance(item, dict) else None
+            if not rid or rid in ids:
+                errors.append(f"需求 ID 缺失或重复：{rid!r}")
+            ids.add(rid)
+            if not isinstance(targets, list) or not targets or any(counts[outline_text(t)] != 1 for t in targets):
+                errors.append(f"{rid!r} 的目标标题缺失或无法唯一定位：{targets!r}")
+
+    figure_pass, figure_evidence = validate_figure_placements(
+        coverage.get("figure_placements"), document_info["body_figures"], counts
+    )
+    checks = [check("outline_coverage", not errors, "；".join(errors) or f"核对 {len(actual)} 个标题、{len(ids)} 个必含项"),
+              check("figure_placements", figure_pass, figure_evidence)]
+    review = plan.get("outline_structure_review")
+    if required or "outline_structure_review" in plan:
+        passed = (isinstance(review, dict) and review.get("status") == "passed"
+                  and review.get("document_sha256") == document_hash
+                  and review.get("outline_coverage_sha256") == coverage_hash
+                  and all(outline_text(review.get(key)) for key in ("outline_evidence", "figure_evidence")))
+        evidence = "目录组织及逐图归属已复核，绑定当前文件与计划" if passed else "缺少或过期的目录与图位语义复核"
+        if source == "authored":
+            reasons = review.get("heading_reasons") if isinstance(review, dict) else None
+            unresolved = [title for title in outline_candidates(document_info)
+                          if not isinstance(reasons, dict) or not outline_text(reasons.get(title))]
+            if unresolved:
+                passed = False
+                evidence = f"请调整跨模块汇总章，或在 heading_reasons 逐项说明保留依据：{unresolved}"
+        checks.append(check("outline_structure_review", passed, evidence))
+    return checks, {"path": str(coverage_path), "sha256": coverage_hash, "review": review}
+
+
+def validate_figure_placements(figures: object, actual_figures: list[dict], headings: Counter) -> tuple[bool, str]:
+    if not isinstance(figures, list):
+        return False, "figure_placements 必须为数组，无正文图时填写 []"
+    errors = []
+    image_ids = set()
+    expected_figures = []
+    seen_captions = set()
+    by_hash = defaultdict(list)
+    for i, item in enumerate(figures, 1):
+        if not isinstance(item, dict):
+            errors.append(f"图位 #{i} 必须为对象")
+            continue
+        image_id = outline_text(item.get("image_id"))
+        target = outline_text(item.get("target_heading"))
+        caption = outline_text(item.get("caption"))
+        digest = outline_text(item.get("image_sha256"))
+        label = CAPTION_RE.match(caption)
+        if not image_id or image_id in image_ids:
+            errors.append(f"图位 #{i} 的 image_id 缺失或重复：{image_id!r}")
+        image_ids.add(image_id)
+        if headings[target] != 1:
+            errors.append(f"{image_id!r} 在成稿中无法唯一定位目标标题 {target!r}")
+        if (not label or label.group(1) in seen_captions or not re.fullmatch(r"[a-f0-9]{64}", digest)
+                or not outline_text(item.get("purpose"))):
+            errors.append(f"{image_id!r} 的图注编号、图像哈希或用图目的无效")
+            continue
+        seen_captions.add(label.group(1))
+        expected_figures.append((digest, target, caption))
+        by_hash[digest].append((image_id, outline_text(item.get("reuse_reason"))))
+    for entries in by_hash.values():
+        if len(entries) > 1 and any(not reason for _, reason in entries):
+            errors.append("图片内容重复且未说明复用理由：" + ", ".join(image_id for image_id, _ in entries))
+    actual_counts = Counter((f["sha256"], f["heading"], f["caption"]) for f in actual_figures)
+    expected_counts = Counter(expected_figures)
+    for kind, difference in (("计划图位未匹配", expected_counts - actual_counts),
+                             ("成稿多余、位置或题注不符", actual_counts - expected_counts)):
+        for (digest, target, caption), count in difference.items():
+            errors.append(f"{kind} ×{count}：{target} / {caption or '无相邻题注'} / {digest[:12] or '无内嵌图像'}")
+    return not errors, "；".join(errors) or f"核对 {len(actual_figures)} 个正文图位"
+
+
 def empty_slot_notes(text: str) -> list[str]:
     """Return explanatory notes that were written into a slot meant to stay empty."""
     return [pattern.pattern for pattern in EMPTY_SLOT_NOTE_PATTERNS if pattern.search(text)]
@@ -610,9 +871,118 @@ def student_person_findings(text: str) -> tuple[list[str], bool]:
     return third, first
 
 
+
+def _string_list(value: object) -> list[str]:
+    """plan 里的字符串清单字段：接受单个字符串或字符串数组，其余忽略。"""
+    if isinstance(value, str):
+        return [value] if value.strip() else []
+    if isinstance(value, (list, tuple)):
+        return [str(item) for item in value if str(item).strip()]
+    return []
+
+
+def _plan_sources(plan: dict) -> list[dict]:
+    """plan 本体与 plan.facts 都是可选字段的合法落点（facts.forbidden_aliases 等）。"""
+    facts = plan.get("facts")
+    return [plan, facts] if isinstance(facts, dict) else [plan]
+
+
+def planned_figure_count(plan: dict) -> int | None:
+    """plan.planned_figures 推导的计划图数：list 取长度，int 取值本身，未设返回 None。"""
+    for source in _plan_sources(plan):
+        value = source.get("planned_figures")
+        if isinstance(value, (list, tuple)):
+            return len(value)
+        if isinstance(value, int) and not isinstance(value, bool):
+            return value
+    return None
+
+
+def forbidden_terms(plan: dict) -> list[str]:
+    """forbidden_phrases 与 forbidden_aliases（plan / plan.facts 两处）合并去重。"""
+    terms: list[str] = []
+    for source in _plan_sources(plan):
+        for key in ("forbidden_phrases", "forbidden_aliases"):
+            for term in _string_list(source.get(key)):
+                if term not in terms:
+                    terms.append(term)
+    return terms
+
+
+def _plan_number(plan: dict, key: str, default: float) -> float:
+    """plan 数值字段：显式设置优先；缺失/None/无法解析时用默认值。"""
+    value = plan.get(key)
+    if value is None or isinstance(value, bool):
+        return default
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def normalize_compact(text: str) -> str:
+    """规范化文本：去空白与标点、casefold，用于图题去重与模板重合比对。"""
+    return re.sub(r"[\s\W_]+", "", text or "", flags=re.UNICODE).casefold()
+
+
+def caption_title(text: str) -> str | None:
+    """图注段落去掉编号标签后的题文；不是图注返回 None，裸标签返回空串。"""
+    match = CAPTION_RE.match(text or "")
+    if not match:
+        return None
+    return (text or "")[match.end():].strip(" \t:：.、-—")
+
+
+def _is_toc_style(style: str) -> bool:
+    return bool(_TOC_STYLE_RE.fullmatch((style or "").strip()))
+
+
+def body_char_count(paragraphs: list[dict]) -> int:
+    """正文字数：非标题、非目录条目、非图注段落的去空白字符数。"""
+    total = 0
+    for paragraph in paragraphs:
+        if paragraph["level"] or _is_toc_style(paragraph["style"]):
+            continue
+        if CAPTION_RE.match(paragraph["text"]):
+            continue
+        total += len(re.sub(r"\s+", "", paragraph["text"]))
+    return total
+
+
+def heading_shell_findings(paragraphs: list[dict]) -> list[str]:
+    """结果/总结类标题后到下一同级/更高级标题前正文 <50 字的空壳标题清单。"""
+    findings = []
+    for index, paragraph in enumerate(paragraphs):
+        level, text = paragraph["level"], paragraph["text"]
+        if not level or not any(keyword in text for keyword in HEADING_CONTENT_KEYWORDS):
+            continue
+        chars = 0
+        for following in paragraphs[index + 1:]:
+            if following["level"] and following["level"] <= level:
+                break
+            if following["level"] or _is_toc_style(following["style"]):
+                continue
+            if CAPTION_RE.match(following["text"]):
+                continue
+            chars += len(re.sub(r"\s+", "", following["text"]))
+        if chars < HEADING_MIN_CONTENT_CHARS:
+            findings.append(f"{text}（正文 {chars} 字）")
+    return findings
+
+
+def term_hits(terms: list[str] | tuple[str, ...], search_text: str) -> list[str]:
+    """在全文（含页眉页脚、图注）中命中的词表项，大小写不敏感。"""
+    haystack = (search_text or "").casefold()
+    return [term for term in terms if term.casefold() in haystack]
+
+
 def review_passed(plan: dict, key: str) -> tuple[bool, str]:
     review = plan.get(key) or {}
-    evidence = str(review.get("evidence", "")).strip()
+    raw_evidence = review.get("evidence", "")
+    if isinstance(raw_evidence, (list, tuple)):
+        evidence = "；".join(str(item).strip() for item in raw_evidence if str(item).strip())
+    else:
+        evidence = str(raw_evidence).strip()
     return review.get("status") == "passed" and bool(evidence), evidence or "No review evidence recorded"
 
 
@@ -654,19 +1024,34 @@ def word_improvement_review(plan: dict, paragraphs: list[dict], document_hash: s
             return None
         return items
 
-    numbers = records("number_crosscheck", 3, ("name", "value", "evidence_source"))
-    if numbers is None or len({item["name"] for item in numbers}) < 3:
-        return False, "number_crosscheck 至少 3 个不同结构性数字，含 name、value、locations、evidence_source"
+    # 抽样量随图片总数缩放：图越多，只抽 2 张越说明不了问题（53 张图只核 2 张曾通过）。
+    # figure_audit 要求 max(2, ceil(图片总数×0.5))；图片总数取成稿 drawing 数，
+    # 成稿无图时退回 plan.planned_figures 推导。数字核对同理按报告规模缩放：
+    # 至少 3 项，且不少于 ceil(图片总数×0.25) 项结构性数字。
+    drawing_total = sum(p.get("drawing_count", 0) for p in paragraphs)
+    planned_total = planned_figure_count(plan) or 0
+    image_total = drawing_total or planned_total
+    required_figures = max(2, math.ceil(image_total * 0.5))
+    required_numbers = max(3, math.ceil(image_total * 0.25))
+    numbers = records("number_crosscheck", required_numbers, ("name", "value", "evidence_source"))
+    if numbers is None or len({item["name"] for item in numbers}) < required_numbers:
+        return False, (
+            f"number_crosscheck 至少 {required_numbers} 个不同结构性数字"
+            f"（图片总数={image_total}，下限随规模缩放），含 name、value、locations、evidence_source"
+        )
     for item in numbers:
         positions = item.get("locations")
         if (not isinstance(positions, list) or not positions
                 or any(not isinstance(p, str) or not p.strip() for p in positions)):
             return False, "number_crosscheck 每项须记录全部出现位置 → 证据来源"
-    figures = records("figure_audit", 2, ("figure", "location", "actual_content", "caption", "assessment", "status"))
-    if figures is None or len({item["figure"] for item in figures}) < 2:
-        return False, "figure_audit 至少 2 张不同图，须写画面实际内容 → 题注/说明是否一致"
-    if sum(p.get("drawing_count", 0) for p in paragraphs) < 2:
-        return False, "figure_audit 的两张图须实际存在于当前 Word"
+    figures = records("figure_audit", required_figures, ("figure", "location", "actual_content", "caption", "assessment", "status"))
+    if figures is None or len({item["figure"] for item in figures}) < required_figures:
+        return False, (
+            f"figure_audit 至少 {required_figures} 张不同图"
+            f"（图片总数={image_total}，要求 max(2, ceil(总数×0.5))），须写画面实际内容 → 题注/说明是否一致"
+        )
+    if drawing_total < required_figures:
+        return False, f"figure_audit 要求的 {required_figures} 张图须实际存在于当前 Word（成稿图片={drawing_total}）"
     for item in figures:
         if item.get("status") != "passed" or not any(
             " ".join(item["caption"].split()) in text for text in texts
@@ -730,9 +1115,17 @@ def validate(
     document_hash = sha256(document)
     checks: list[dict] = []
     improvement_review = None
+    outline_record = None
 
     if format_name == "word":
         full_text = document_info["full_text"]
+        # 全文检查范围含页眉页脚与图注（图注本就在正文段落内）。
+        search_text = document_info.get("search_text") or full_text
+        if (plan.get("word_action") in ("create", "fill") and needs_word_outline(document_info)
+                and (plan.get("require_word_improvement") is True or "word_improvement_review" in plan)):
+            plan = {**plan, "require_outline_review": True}
+        outline_checks, outline_record = validate_word_outline(document_info, document_hash, plan)
+        checks.extend(outline_checks)
         if plan.get("require_word_improvement") is True or "word_improvement_review" in plan:
             passed, evidence = word_improvement_review(plan, document_info["paragraphs"], document_hash)
             checks.append(check("word_improvement_review", passed, evidence))
@@ -744,11 +1137,12 @@ def validate(
         checks.append(check("no_unresolved_placeholders", not placeholder_hits, f"matched={placeholder_hits or 'none'}"))
         # R4 模板指令/示例残留、R5 叙述视角与语气、R7 空槽占位说明：措辞随模板和指导书而变，
         # 由 Agent 依 references/judgment-rules.md 判断。脚本只给 status=info 线索，不阻断交付。
+        # 不再因「模板里也有」而豁免：模板自带的指令/示例原样留在成稿里正是残留本身；
+        # 模板重合另有 template_overlap_ratio 硬检查（见下）。
         instruction_hits = [
             pattern.pattern
             for pattern in FORMAT_INSTRUCTION_PATTERNS
-            if pattern.search(full_text)
-            and (template_info is None or not pattern.search(template_info["full_text"]))
+            if pattern.search(search_text)
         ]
         checks.append(advisory("template_instruction_review", not instruction_hits, f"matched={instruction_hits or 'none'}（R4）"))
         voice_hits = [pattern.pattern for pattern in AGENT_VOICE_PATTERNS if pattern.search(full_text)]
@@ -759,15 +1153,12 @@ def validate(
         # （references/judgment-rules.md R2/R3）。脚本只给出**提示性线索**，不阻断交付：
         # 命中的只是待 Agent 复核的字面项，status=info，不构成失败结论。
         declared_platform = str(plan.get("declared_platform", "") or "").strip().casefold()
-        forbidden_phrases = [str(p) for p in (plan.get("forbidden_phrases") or []) if str(p).strip()]
         note_hits = []
         for p in document_info["paragraphs"]:
             text = p["text"] or ""
             if (p["style"] or "").casefold() in {s.casefold() for s in document_info.get("code_styles", [])}:
                 continue
-            literal = any(pattern.search(text) for pattern in DELIVERY_LABEL_PATTERNS)
-            phrase = any(phrase in text for phrase in forbidden_phrases)
-            if literal or phrase:
+            if any(pattern.search(text) for pattern in DELIVERY_LABEL_PATTERNS):
                 note_hits.append(text)
         checks.append({
             "name": "delivery_note_review",
@@ -778,6 +1169,47 @@ def validate(
                 "(Agent 依 R2/R3 判断，仅为待复核线索，不是失败)"
             ),
         })
+        # forbidden_phrases / forbidden_aliases（plan 与 plan.facts）是事实口径硬约束：
+        # 计划已声明禁用（如实际用 Lab30、禁用「夜神」），成稿再出现即与事实矛盾，
+        # 不再只是 info 线索。全文含页眉页脚与图注。
+        forbidden = forbidden_terms(plan)
+        forbidden_hits = term_hits(forbidden, search_text)
+        checks.append(check(
+            "forbidden_phrases_absent",
+            not forbidden_hits,
+            f"forbidden={forbidden or 'none'}, matched={forbidden_hits or 'none'}（全文含页眉页脚图注）",
+        ))
+        # 内部口径词硬拦：默认词表 + plan.internal_terms 追加；
+        # plan.allow_internal_terms=true 可关闭（报告本身讨论写作规范等场景）。
+        if plan.get("allow_internal_terms") is True:
+            checks.append(check("internal_terms_absent", True, "allow_internal_terms=true，已关闭内部术语检查"))
+        else:
+            internal_terms = list(DEFAULT_INTERNAL_TERMS)
+            for term in _string_list(plan.get("internal_terms")):
+                if term not in internal_terms:
+                    internal_terms.append(term)
+            internal_hits = term_hits(internal_terms, search_text)
+            checks.append(check(
+                "internal_terms_absent",
+                not internal_hits,
+                f"matched={internal_hits or 'none'}（全文含页眉页脚图注）",
+            ))
+        # 正文字数硬指标：默认至少 1000 字，plan.minimum_body_chars 可改，设 0 关闭。
+        minimum_body_chars = int(_plan_number(plan, "minimum_body_chars", DEFAULT_MINIMUM_BODY_CHARS))
+        body_chars = body_char_count(document_info["paragraphs"])
+        if minimum_body_chars > 0:
+            checks.append(check(
+                "minimum_body_chars",
+                body_chars >= minimum_body_chars,
+                f"body_chars={body_chars}, required={minimum_body_chars}",
+            ))
+        # 结果/总结类标题空壳硬拦（只有标题、正文 <50 字）。
+        shell_headings = heading_shell_findings(document_info["paragraphs"])
+        checks.append(check(
+            "heading_content_present",
+            not shell_headings,
+            f"empty_result_headings={shell_headings or 'none'}（正文须 >= {HEADING_MIN_CONTENT_CHARS} 字）",
+        ))
         third_hits, has_first = student_person_findings(full_text)
         if plan.get("require_first_person", plan.get("require_student_voice", False)):
             checks.append(advisory("student_third_person_review", not third_hits, f"matched={third_hits or 'none'}（R5）"))
@@ -789,29 +1221,25 @@ def validate(
                 )
             )
         checks.append(check("no_review_comments", not document_info["comment_hits"], str(document_info["comment_hits"])))
-        # R1 目录是否照搬清单、证据是否单独成章属语义判断，由 Agent 依当前指导书负责
-        # （references/judgment-rules.md R1）。脚本只给提示性线索（一级标题与清单同名占比、
-        # 以证据命名的一级标题），status=info，不阻断交付，也不套用跨文档的固定阈值。
-        l1 = [h for h in document_info.get("headings", []) if h["level"] == 1]
+        # R1 的语义判断依实际任务。关键词和分布仅供定位，验收单独核对复核记录和计划。
+        headings = [h for h in document_info["headings"] if h["level"] <= 3]
         guide_entries = plan.get("guidebook_outline") or []
         guide_norm = (
             {_normalize_heading(str(item)) for item in guide_entries if str(item).strip()}
             if isinstance(guide_entries, (list, tuple)) else set()
         )
         guide_norm.discard("")
-        l1_norm = [_normalize_heading(h["text"]) for h in l1]
-        matched = [h["text"] for h, n in zip(l1, l1_norm) if n and n in guide_norm]
-        ratio = len(matched) / len(l1) if l1 else 0.0
-        evidence_like = [
-            h["text"] for h in l1
-            if re.search(r"(运行证据|实证截图|截图合集|截图汇总|运行截图|证据汇总|证据索引|运行实录|实测记录)", h["text"], re.IGNORECASE)
-        ]
+        matched = [h["text"] for h in headings if _normalize_heading(h["text"]) in guide_norm]
+        ratio = len(matched) / len(headings) if headings else 0.0
+        evidence_like = outline_candidates(document_info)
+        figures_by_chapter = Counter(f["chapter"] or "无一级标题" for f in document_info["body_figures"])
         checks.append({
             "name": "outline_review",
             "status": "info",
             "evidence": (
-                f"level1={len(l1)}, matched_guidebook={len(matched)}, ratio={ratio:.2f}, "
+                f"headings_1_to_3={len(headings)}, matched_guidebook={len(matched)}, ratio={ratio:.2f}, "
                 f"evidence_named_headings={evidence_like or 'none'} "
+                f"figures_by_chapter={dict(figures_by_chapter)} "
                 "(Agent 依 R1 判断目录是否照搬清单，仅为提示，不是失败)"
             ),
         })
@@ -821,7 +1249,8 @@ def validate(
             checks.append(check("code_blocks_in_single_cell_tables", not document_info["unboxed_code_count"] and (required_code is None or count == required_code), f"expected={required_code}, found={count}, unboxed={document_info['unboxed_code_count']}"))
         paragraphs = document_info["paragraphs"]
         nonempty = [item for item in paragraphs if item["text"]]
-        if plan.get("require_title", False):
+        # require_title 默认开：plan 未显式设置时也检查标题存在；显式 false 可关。
+        if plan.get("require_title", True):
             # 模板把论文题目放在封面表格/扉页，首段可能是空段或封面元素；只要有非空正文首段或标题样式即可。
             title_ok = bool(nonempty) and (
                 nonempty[0]["style"].lower().startswith("title")
@@ -834,7 +1263,9 @@ def validate(
         if minimum_headings:
             heading_count = sum(1 for item in paragraphs if item["style"].lower().startswith("heading"))
             checks.append(check("heading_styles_present", heading_count >= minimum_headings, f"headings={heading_count}, required={minimum_headings}"))
-        if plan.get("require_toc", False):
+        # require_toc：plan 显式设置优先；未设时文档含目录域才默认检查
+        # （无目录域的短报告不强制目录，有目录域则必须真实存在且可更新）。
+        if plan.get("require_toc", document_info.get("has_toc_field", False)):
             checks.append(check("toc_field_present", document_info.get("has_toc_field", False), "TOC field present" if document_info.get("has_toc_field", False) else "TOC field missing"))
     else:
         texts = (
@@ -878,16 +1309,26 @@ def validate(
             image_indices.extend([index] * item["drawing_count"])
         captions = [(index, CAPTION_RE.match(item["text"])) for index, item in enumerate(paragraphs)]
         captions = [(index, match.group(1)) for index, match in captions if match]
-        minimum_images = int(plan.get("minimum_image_count", 0) or 0)
+        # minimum_image_count 未设时由 plan.planned_figures（list 长度或 int）推导；
+        # plan 显式设置优先（含显式 0）。
+        if plan.get("minimum_image_count") is not None:
+            minimum_images = int(_plan_number(plan, "minimum_image_count", 0))
+            minimum_source = "plan.minimum_image_count"
+        else:
+            planned_images = planned_figure_count(plan)
+            minimum_images = planned_images or 0
+            minimum_source = "plan.planned_figures" if planned_images is not None else "default"
         checks.append(
             check(
                 "minimum_image_count",
                 len(image_indices) >= minimum_images,
-                f"document_images={len(image_indices)}, required={minimum_images}",
+                f"document_images={len(image_indices)}, required={minimum_images}, source={minimum_source}",
             )
         )
 
-        if plan.get("require_caption_pairing", False):
+        # require_caption_pairing 默认开（有图片时）；plan 显式 false 可关。
+        require_caption_pairing = plan.get("require_caption_pairing", True)
+        if require_caption_pairing and image_indices:
             paired: list[tuple[int, int]] = []
             for image_index in image_indices:
                 next_nonempty = [
@@ -926,6 +1367,103 @@ def validate(
             if plan.get("require_sequential_captions", True):
                 labels = [label for _, label in captions]
                 checks.append(check("caption_numbers_unique", len(labels) == len(set(labels)), f"labels={labels}"))
+
+        # ---- 内容硬指标（word）----
+        # 图片上限：drawing 数与包内 media 部件数取大者，默认 80，plan 可改。
+        # 整本指导书的图片被塞进成稿时 media 部件先膨胀（实测 124/份）。
+        maximum_images = int(_plan_number(plan, "maximum_image_count", DEFAULT_MAXIMUM_IMAGE_COUNT))
+        media_count = int(document_info.get("media_count", 0))
+        image_total = max(len(image_indices), media_count)
+        checks.append(check(
+            "maximum_image_count",
+            image_total <= maximum_images,
+            f"document_images={len(image_indices)}, media_parts={media_count}, maximum={maximum_images}",
+        ))
+        # 图注覆盖率与图题去重。目录条目样式的段落不是图注，不计入。
+        caption_records = [
+            (index, paragraphs[index]["text"])
+            for index, _label in captions
+            if not _is_toc_style(paragraphs[index]["style"])
+        ]
+        # 封面校徽等首个标题之前的装饰图不计入覆盖要求（与配对检查口径一致）；
+        # 无标题时全部图片计入，captions=0 不能靠无标题绕过。
+        first_heading_index = next(
+            (index for index, item in enumerate(paragraphs) if item["level"]), None
+        )
+        if first_heading_index is None:
+            effective_images = len(image_indices)
+        else:
+            effective_images = sum(
+                item["drawing_count"] for item in paragraphs[first_heading_index:]
+            )
+        require_caption_coverage = plan.get("require_caption_coverage", require_caption_pairing)
+        if require_caption_coverage and effective_images:
+            checks.append(check(
+                "caption_coverage",
+                len(caption_records) >= effective_images,
+                f"images={effective_images}, captions={len(caption_records)}（图注数须 >= 图片数）",
+            ))
+        # 图题题文去重：去掉编号标签后规范化题文重复即失败，题文为空也失败
+        # （通用句图题重复 28 次曾通过验收）。plan.allow_duplicate_captions=true 可关。
+        if plan.get("allow_duplicate_captions") is True:
+            checks.append(check("caption_titles_unique", True, "allow_duplicate_captions=true，已关闭图题去重"))
+        else:
+            titles = [normalize_compact(caption_title(text) or "") for _index, text in caption_records]
+            empty_titles = [text for (_index, text), title in zip(caption_records, titles) if not title]
+            duplicate_titles = sorted(
+                title for title, count in Counter(t for t in titles if t).items() if count > 1
+            )
+            checks.append(check(
+                "caption_titles_unique",
+                not empty_titles and not duplicate_titles,
+                f"captions={len(caption_records)}, duplicate_titles={duplicate_titles[:5] or 'none'}, "
+                f"empty_titles={empty_titles[:5] or 'none'}",
+            ))
+        # 重复图片哈希占比：引用哈希优先，无引用时用 media 部件哈希。
+        referenced_hashes = [
+            digest for item in paragraphs for digest in item["image_hashes"] if digest
+        ]
+        hash_pool = referenced_hashes or list(document_info.get("media_hashes") or [])
+        max_duplicate_ratio = _plan_number(
+            plan, "maximum_duplicate_image_ratio", DEFAULT_MAX_DUPLICATE_IMAGE_RATIO
+        )
+        if len(hash_pool) >= 5:
+            duplicate_ratio = (len(hash_pool) - len(set(hash_pool))) / len(hash_pool)
+            checks.append(check(
+                "duplicate_image_hash_ratio",
+                duplicate_ratio <= max_duplicate_ratio,
+                f"image_refs={len(hash_pool)}, unique={len(set(hash_pool))}, "
+                f"duplicate_ratio={duplicate_ratio:.2f}, maximum={max_duplicate_ratio:.2f}",
+            ))
+        else:
+            checks.append(check(
+                "duplicate_image_hash_ratio", True,
+                f"image_refs={len(hash_pool)}（少于 5，不判重复占比）",
+            ))
+        # 章节图分布：图总数 >=10 时单章占比 >70% 失败（47/53 图堆一章）。
+        # 归属用 outline inventory 的 chapter（无一级标题时退回最近标题）。
+        body_figures = document_info["body_figures"]
+        max_chapter_ratio = _plan_number(
+            plan, "maximum_chapter_figure_ratio", DEFAULT_MAX_CHAPTER_FIGURE_RATIO
+        )
+        if len(body_figures) >= 10:
+            figures_by_chapter = Counter(
+                figure["chapter"] or figure["heading"] or "无标题" for figure in body_figures
+            )
+            top_chapter, top_count = figures_by_chapter.most_common(1)[0]
+            top_ratio = top_count / len(body_figures)
+            checks.append(check(
+                "figure_chapter_distribution",
+                top_ratio <= max_chapter_ratio,
+                f"figures={len(body_figures)}, top_chapter={top_chapter!r} {top_count} 张"
+                f"（{top_ratio:.0%}）, maximum={max_chapter_ratio:.0%}, "
+                f"figures_by_chapter={dict(figures_by_chapter)}",
+            ))
+        else:
+            checks.append(check(
+                "figure_chapter_distribution", True,
+                f"figures={len(body_figures)}（少于 10，不判章节分布）",
+            ))
 
         # 表格缺框线是包内结构问题，不依赖模板比对：模板骨架末行本来就可能没有
         # tcBorders，按末行克隆出的扩展行会整行丢框。整表无框线的设计不在此判失败。
@@ -1001,10 +1539,52 @@ def validate(
                 )
             if plan.get("require_toc_if_template_has_toc", True) and template_info["has_toc"]:
                 checks.append(check("toc_preserved", document_info["has_toc"], "Template contains a TOC"))
+            # 模板重合硬检查：长度 >=30 的正文段落与模板段落规范化后完全相同的
+            # 字符占比 > plan.template_overlap_max_ratio（默认 0.6）即失败——
+            # 模板示例/说明整段留在成稿里不因「模板自带」而豁免。
+            # plan.template_overlap_allowlist（子串列表）命中的段落不计入分子分母，
+            # 用于封面声明、固定格式说明等合法保留段。
+            overlap_allowlist = _string_list(plan.get("template_overlap_allowlist"))
+            overlap_max_ratio = _plan_number(plan, "template_overlap_max_ratio", 0.6)
+            template_norms = {
+                normalize_compact(item["text"])
+                for item in template_info["paragraphs"]
+                if len(normalize_compact(item["text"])) >= 30
+            }
+            eligible_chars = 0
+            overlap_chars = 0
+            overlap_examples: list[str] = []
+            for item in paragraphs:
+                if item["level"] or _is_toc_style(item["style"]) or CAPTION_RE.match(item["text"]):
+                    continue
+                normalized = normalize_compact(item["text"])
+                if len(normalized) < 30:
+                    continue
+                if any(
+                    allow in item["text"] or normalize_compact(allow) in normalized
+                    for allow in overlap_allowlist
+                ):
+                    continue
+                eligible_chars += len(normalized)
+                if normalized in template_norms:
+                    overlap_chars += len(normalized)
+                    if len(overlap_examples) < 3:
+                        overlap_examples.append(item["text"][:40])
+            overlap_ratio = overlap_chars / eligible_chars if eligible_chars else 0.0
+            checks.append(check(
+                "template_overlap_ratio",
+                overlap_ratio <= overlap_max_ratio,
+                f"overlap_chars={overlap_chars}, eligible_chars={eligible_chars}, "
+                f"ratio={overlap_ratio:.2f}, maximum={overlap_max_ratio:.2f}, "
+                f"examples={overlap_examples or 'none'}",
+            ))
+
 
         metrics = {
             "paragraphs": len(paragraphs),
+            "body_chars": body_char_count(paragraphs),
             "document_images": len(image_indices),
+            "media_parts": int(document_info.get("media_count", 0)),
             "captions": len(captions),
             "tables": len(document_info["tables"]),
             "has_toc": document_info["has_toc"],
@@ -1046,6 +1626,10 @@ def validate(
         checks.append(check("student_voice_review", passed, evidence))
     if plan.get("require_visual_review", True):
         passed, evidence = review_passed(plan, "visual_review")
+        # 页码级定位是硬要求：「全部页面已检查」这类套话无页码即失败。
+        if passed and not PAGE_EVIDENCE_RE.search(evidence):
+            passed = False
+            evidence += " | visual_review evidence 缺少页码级定位（须含 第N页 / page N / p.N）"
         checks.append(check("rendered_document_review", passed, evidence))
 
     overall_pass = all(item["status"] != "failed" for item in checks)
@@ -1065,6 +1649,7 @@ def validate(
             "engine": (engine_report or {}).get("engine", {}).get("name", ""),
         },
         "checks": checks,
+        **({"outline_coverage": outline_record} if outline_record is not None else {}),
         **({"word_improvement_review": improvement_review} if improvement_review is not None else {}),
         "overall_pass": overall_pass,
     }

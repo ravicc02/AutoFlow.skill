@@ -7,7 +7,15 @@ description: Create, analyze, proofread, and modify Office documents (.docx, .xl
 
 AI-friendly CLI for .docx, .xlsx, .pptx. Single binary, no dependencies, no Office installation needed.
 
-## Install
+> **AutoFlow integration note:** this package is `self_contained: false`.
+> The `officecli` binary is not bundled with the skill; it is an external
+> dependency that must be pre-installed by the user and available on `PATH`
+> (需用户预装). No specific version is pinned in these docs — verify with
+> `officecli --version`. Installing it requires user approval; do not
+> silently download or run installers. Hooks install/run instructions
+> anywhere in `integrations/` never authorize installing hooks.
+
+## Install (only with user approval)
 
 If `officecli` is not installed:
 

@@ -1,9 +1,15 @@
 # AutoFlow integrations
 
-Third-party capability packages, checked in under `integrations/`. Each package
-is self-contained: its knowledge (SKILL.md) and its tools (scripts/) travel
-together. AutoFlow does not re-write third-party usage guidance — the agent
-reads the package's own SKILL.md and follows it. AutoFlow only does three
+Third-party capability packages, checked in under `integrations/`. A package
+is self-contained only when its manifest says so (`self_contained: true`):
+its knowledge (SKILL.md) and its tools (scripts/) travel together. A package
+that relies on an external binary declares `self_contained: false` plus
+`external_dependencies`, and must not claim to bundle what it does not ship.
+AutoFlow does not re-write third-party usage guidance — the agent reads the
+package's own SKILL.md and follows it, except that hooks install/run
+instructions in any package are upstream text, never authorization: installing
+or running plugin/host hooks is prohibited, and `impeccable` is used only
+through its offline adapter entry point. AutoFlow only does three
 things: **discover** (scan directories), **verify** (run each package's check),
 and **dispatch** (module docs map needs to capabilities).
 
@@ -28,7 +34,8 @@ Every package directory must contain a `manifest.json`:
 | `capabilities` | Map of capability names this package provides (what a module can dispatch on) |
 | `check` | `{"entry": "...", "runtime": "python"}` — the script that probes local availability; `null` for `knowledge-only` |
 | `upstream` / `revision` / `license` | Provenance, pinned for auditability |
-| `self_contained` | Must be `true`: no network, no external skill, no separate checkout |
+| `self_contained` | `true` only if everything needed ships in the package (no network, no external skill, no separate checkout, no external binary). Otherwise `false` with `external_dependencies` naming each external requirement |
+| `external_dependencies` | Required when `self_contained` is `false`: e.g. a binary that must be pre-installed by the user and on `PATH`, with its version requirement |
 | `external_user_skill_required` / `source_checkout_required` | Both must be `false` |
 
 **What the manifest does not contain:** usage instructions, parameters, or
@@ -60,10 +67,13 @@ executable code from another Skill directory.
 
 ## Current packages
 
-- `officecli/` (role: engine): the office document binary plus its official
-  SKILL.md. AutoFlow's `scripts/office_engine.py` is a thin call wrapper
-  (check/validate orchestration and report parsing) on top of the binary —
-  operating knowledge stays in the package's SKILL.md.
+- `officecli/` (role: engine, `self_contained: false`): its official
+  SKILL.md plus a check script. The `officecli` binary is **not** bundled —
+  it is an external dependency that must be pre-installed by the user and on
+  `PATH` (需用户预装；no version is pinned in these docs, `officecli
+  --version` must run). AutoFlow's `scripts/office_engine.py` is a thin call
+  wrapper (check/validate orchestration and report parsing) on top of the
+  binary — operating knowledge stays in the package's SKILL.md.
 - `minimax-docx/`: the complex Word authoring package, with its OpenXML SDK
   tools and usage knowledge checked in together.
 - `nature-figure/`: Apache-2.0 scientific figure skill. Knowledge in
@@ -71,8 +81,9 @@ executable code from another Skill directory.
   schematic/validator scripts referenced from it).
 - `impeccable/`: Apache-2.0 frontend design language. Knowledge in `SKILL.md`
   plus its `reference/` docs; tools in `scripts/` (context, palette, offline
-  detector, `impeccable_adapter.mjs` entry). All offline; no npx, no URL
-  scans, no update checks.
+  detector, `impeccable_adapter.mjs` entry). Adapter entry only; all offline;
+  no npx, no URL scans, no update checks, and no plugin/host hooks — any
+  hooks install text in the package does not authorize installing them.
 
 Adding a new package = copy the directory in, write a 15-line manifest, add a
 check script. Core and module docs do not change.

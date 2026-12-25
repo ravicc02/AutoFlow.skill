@@ -8,6 +8,8 @@ from env_config import env_report
 from autoflow_core import (
     AutoFlowError,
     approve_gate,
+    close_run,
+    record_iteration,
     detect_impeccable_backend,
     detect_image_backend,
     detect_office_backend,
@@ -126,12 +128,27 @@ def parse_args():
     approve.add_argument("--workflow", required=True)
     approve.add_argument("--gate", required=True, choices=["plan", "source", "visual", "delivery"])
     approve.add_argument("--note", required=True)
+    approve.add_argument("--user-ref", required=True,
+                         help="Identifier of the real user message/card reply approving this gate")
 
     gate = subparsers.add_parser("gate", help="Reject or mark a conditional STOP as not applicable")
     gate.add_argument("--workflow", required=True)
     gate.add_argument("--gate", required=True, choices=["plan", "source", "visual", "delivery"])
     gate.add_argument("--to", required=True, choices=["rejected", "not_applicable"])
     gate.add_argument("--note", required=True)
+
+    iteration = subparsers.add_parser("iteration", help="Record one in-step generate->validate iteration")
+    iteration.add_argument("--workflow", required=True)
+    iteration.add_argument("--step", required=True)
+    iteration.add_argument("--result", required=True, choices=["passed", "failed"])
+    iteration.add_argument("--failed-check", action="append", default=[])
+    iteration.add_argument("--artifact-hash", default="")
+    iteration.add_argument("--note", default="")
+
+    close = subparsers.add_parser("close", help="Explicitly close an abandoned workflow")
+    close.add_argument("--workflow", required=True)
+    close.add_argument("--reason", required=True)
+    close.add_argument("--user-ref", default="")
     return parser.parse_args()
 
 
@@ -171,7 +188,6 @@ def main() -> int:
             else:
                 environment = payload["environment"]
                 print(f"image: {'available' if environment['image']['configured'] else 'missing'} ({environment['image']['model']}, {environment['image']['default_resolution']})")
-                print(f"validator: {'available' if environment['validator']['configured'] else 'missing'} ({environment['validator']['model'] or 'not selected'})")
             return 0
         if args.command == "integrations":
             payload = {"$schema": "autoflow/integrations/1.0", "integrations": integration_catalog()}
@@ -256,9 +272,21 @@ def main() -> int:
             emit({"status": "revised", "affected_steps": affected, "state": status_summary(workflow, state, manifest)})
             return 0
         if args.command == "approve":
-            approve_gate(workflow, state, manifest, paths, args.gate, args.note)
+            approve_gate(workflow, state, manifest, paths, args.gate, args.note, user_ref=args.user_ref)
             if args.gate == "plan":
                 save_json(paths["workflow"], workflow)
+            save_run(state, manifest, paths)
+            emit(status_summary(workflow, state, manifest))
+            return 0
+        if args.command == "iteration":
+            record = record_iteration(workflow, state, args.step, args.result,
+                                      failed_checks=args.failed_check,
+                                      artifact_hash=args.artifact_hash, note=args.note)
+            save_run(state, manifest, paths)
+            emit({"status": "recorded", "iteration": record})
+            return 0
+        if args.command == "close":
+            close_run(workflow, state, args.reason, user_ref=args.user_ref)
             save_run(state, manifest, paths)
             emit(status_summary(workflow, state, manifest))
             return 0

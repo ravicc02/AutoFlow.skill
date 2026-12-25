@@ -89,9 +89,8 @@ class DocumentationRouteTests(unittest.TestCase):
 
     def test_local_links_and_anchors_resolve(self):
         documents = list(ROOT.glob("*.md"))
-        for folder in ("modules", "references", "examples", "display", "integrations", ".github", "web"):
+        for folder in ("modules", "references", "examples", "display", "integrations", ".github"):
             documents.extend((ROOT / folder).rglob("*.md"))
-        documents.append(ROOT / "web" / "index.html")
         for document in documents:
             for target in targets(document):
                 url = urlsplit(target)
@@ -99,11 +98,7 @@ class DocumentationRouteTests(unittest.TestCase):
                     continue
                 with self.subTest(document=document.relative_to(ROOT), target=target):
                     raw_path = unquote(url.path)
-                    base = document.parent
-                    if raw_path.startswith("/") and document.relative_to(ROOT).parts[0] == "web":
-                        base = ROOT / "web"
-                        raw_path = raw_path.lstrip("/")
-                    path = (base / raw_path).resolve() if raw_path else document
+                    path = (document.parent / raw_path).resolve() if raw_path else document
                     self.assertTrue(path.exists(), f"链接目标不存在：{path}")
                     if url.fragment and path.suffix.lower() in {".md", ".html"}:
                         fragment = unquote(url.fragment)
@@ -155,6 +150,21 @@ class DocumentationRouteTests(unittest.TestCase):
                             self.assertEqual(result["stop_gates"], [])
                             self.assert_route(result, module, action, format_name)
 
+    def test_ai_routes_require_agent_review_between_structure_and_generation(self):
+        backend = {"image": {"actions": {"ai": {"status": "available"}}}}
+        step = {"id": "images", "module": "image", "action": "ai"}
+        with patch("autoflow_core.workflow_capabilities", return_value=backend):
+            direct = route_for_direct("image", "ai")
+        managed = route_for_workflow({"steps": [step], "capabilities": backend}, {}, "images")
+        for route in (direct, managed):
+            path, anchor = route["action_docs"]["ai"].split("#")
+            section = Path(path).read_text(encoding="utf-8").split(f"## {anchor}\n", 1)[1].split("\n## ", 1)[0]
+            steps = ["--mode structure", "质检提示词", "[提示词结构规范](#提示词结构规范)",
+                     "逐图自检", "未检查或未通过不得生图", "env-check --json", "generate_images.py", "成图检查"]
+            positions = [section.index(label) for label in steps]
+            self.assertEqual(positions, sorted(positions))
+            self.assertIn("### 提示词结构规范", section)
+
     def test_capture_route_exposes_the_only_entrypoint_in_both_modes(self):
         policy = ROOT / "scripts" / "capture_frontend_screenshots.py"
         backend = {"image": {"actions": {"capture": {"status": "available", "files": [str(policy)]}}}}
@@ -185,7 +195,8 @@ class DocumentationRouteTests(unittest.TestCase):
             "custom": {"task": None},
             "document": {"word": None},
             "presentation": {"ppt": None},
-            "lab-report": {"execute": None, "image": None, "word": (["image"], "fill"), "package": (["word"], None)},
+            # lab-report: image gate_after visual (样例/配图审批在 office 步前) + word gate_after visual (成稿审批在打包前)
+            "lab-report": {"execute": None, "image": None, "word": (["image"], "fill", "visual"), "package": (["word"], None)},
             "report-and-slides": {"word": None, "ppt": None, "package": (["word", "ppt"], None)},
             "project-delivery": {"source": None, "build": None, "package": (["build"], None)},
             "project-and-report": {"source": None, "build": None, "word": (["build"], None), "package": (["build", "word"], None)},
@@ -205,7 +216,10 @@ class DocumentationRouteTests(unittest.TestCase):
                 with self.subTest(recipe=name, step=step_id):
                     module, action, format_name, needs, gate = steps[step_id]
                     if expected_steps[step_id]:
-                        needs, action_override = expected_steps[step_id]
+                        override = expected_steps[step_id]
+                        needs, action_override = override[0], override[1]
+                        if len(override) > 2:
+                            gate = override[2]
                         action = action_override or action
                     self.assertEqual(step["needs"], needs)
                     self.assertEqual(step.get("gate_after"), gate)

@@ -4,7 +4,7 @@ import base64
 import json
 import tempfile
 from datetime import datetime, timedelta, timezone
-from io import BytesIO
+from io import BytesIO, StringIO
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -14,8 +14,50 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
 import generate_images
+import validate_prompt
 from image_size import SIZE_MATRIX, normalize_resolution, resolve_batch_size
 from validate_prompt import validate_structure
+
+
+class PromptReviewTests(unittest.TestCase):
+    def test_local_modes_hand_off_semantics_to_agent_without_upstream(self):
+        config = json.loads((SCRIPTS.parent / "examples/prompt_config.TEMPLATE.json").read_text(encoding="utf-8"))
+        config["global_prompt"] = "画面中不得出现文字。"
+        config["images"][0]["prompt"] = "画一盏台灯，上方加一行标题。"
+        with tempfile.TemporaryDirectory() as temp, patch("requests.sessions.Session.request") as request:
+            path = Path(temp) / "prompt_config.json"
+            output = Path(temp) / "report.json"
+            path.write_text(json.dumps(config), encoding="utf-8")
+            for options in ([], ["--mode", "structure"], ["--mode", "full", "--fix"]):
+                argv = ["validate_prompt.py", "--config", str(path), "--output", str(output), *options]
+                with self.subTest(options=options), patch.object(sys, "argv", argv), \
+                     patch.object(sys, "stdout", new_callable=StringIO) as log, self.assertRaises(SystemExit) as exit_code:
+                    validate_prompt.main()
+                self.assertEqual(exit_code.exception.code, 0)
+                self.assertIn("modules/image.md#提示词结构规范", log.getvalue())
+                report = json.loads(output.read_text(encoding="utf-8"))
+                if "structure" in options:
+                    self.assertEqual(report["overall_result"], "pass")
+                else:
+                    self.assertEqual(report["overall_result"], "warn")
+                    self.assertFalse(report["can_generate_images"])
+                    self.assertEqual([layer["name"] for layer in report["layers"]],
+                                     ["structural", "requirement", "consistency"])
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8")), config)
+            request.assert_not_called()
+
+    def test_missing_prompt_stops_before_agent_handoff(self):
+        config = json.loads((SCRIPTS.parent / "examples/prompt_config.TEMPLATE.json").read_text(encoding="utf-8"))
+        del config["images"][0]["prompt"]
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "prompt_config.json"
+            path.write_text(json.dumps(config), encoding="utf-8")
+            with patch.object(sys, "argv", ["validate_prompt.py", "--config", str(path), "--mode", "structure"]), \
+                 patch.object(sys, "stdout", new_callable=StringIO) as log, self.assertRaises(SystemExit) as exit_code:
+                validate_prompt.main()
+        self.assertEqual(exit_code.exception.code, 1)
+        self.assertIn("images[0].prompt", log.getvalue())
+        self.assertNotIn("[Agent]", log.getvalue())
 
 
 class GenerateImageTaskTests(unittest.TestCase):

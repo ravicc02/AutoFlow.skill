@@ -17,7 +17,8 @@ autoflow/
 └── tests/                   # unit and integration tests
 ```
 
-Each user run remains outside the Skill source tree. A run is anchored to the
+Each user run remains outside the Skill source tree; `init` rejects an
+output directory inside the skill tree. A run is anchored to the
 task project directory — the request file's directory — not the session
 workspace root, so runs land inside the task project even when the workspace
 root is a parent directory. Pass `--output-dir` to place a run elsewhere:
@@ -38,15 +39,21 @@ root is a parent directory. Pass `--output-dir` to place a run elsewhere:
 ## Integration policy
 
 `integrations/` is the only place for an external Skill or tool that AutoFlow
-has reviewed and made locally callable. Each package is self-contained:
-its knowledge (SKILL.md) and its tools (scripts/) travel together, and it
-declares a manifest (`autoflow/integration-manifest/2.0`) with provenance,
-capabilities, and a check entry that probes local run conditions. AutoFlow
-does not re-write usage guidance — the agent reads the package's own SKILL.md.
+has reviewed and made locally callable. Each package declares a manifest
+(`autoflow/integration-manifest/2.0`) with provenance, capabilities, and a
+check entry that probes local run conditions. AutoFlow does not re-write
+usage guidance — the agent reads the package's own SKILL.md. A package that
+depends on an external binary declares `self_contained: false` and names the
+dependency; it must not claim to bundle what it does not ship. Hooks install
+instructions inside any integration package are upstream text and never
+authorize installing or running hooks; `impeccable` is reachable only through
+its offline adapter entry point.
 
-Current packages: `officecli` (role: engine — the office document binary plus
-its official SKILL.md; `scripts/office_engine.py` is AutoFlow's thin call
-wrapper on top of it), `minimax-docx`, `nature-figure`, and `impeccable`.
+Current packages: `officecli` (role: engine — its official SKILL.md plus a
+check script; the `officecli` binary itself is an external dependency that
+must be pre-installed by the user and on `PATH`, `self_contained: false`;
+`scripts/office_engine.py` is AutoFlow's thin call wrapper on top of it),
+`minimax-docx`, `nature-figure`, and `impeccable`.
 
 Read [the integration contract](../integrations/README.md) before adding or updating an
 integration. A package whose check reports `missing` or whose manifest is
@@ -72,3 +79,15 @@ Disposable backend/test directories such as `test_output/`, `output/`,
 `generated_images/`, `conversations/`, and `.probe_cache/` are not source,
 examples, or deliverables. Never commit runtime artifacts, credentials, caches,
 or temporary browser profiles to the Skill package.
+
+## Skill packaging whitelist
+
+Release packages are built from a whitelist, never by zipping the tree:
+only `SKILL.md`, `modules/`, `references/`, `recipes/`, `examples/`,
+`scripts/`, `integrations/` (manifest + SKILL.md + check/adapter scripts),
+`tests/`, and top-level docs (`README.md`, `CHANGELOG.md`, `.env.example`)
+may enter the package. The following never enter, even if present on disk:
+`.env` and any credential file, `_autoflow_private/`, `.autoflow/`,
+`output/`, `display/`, `.newmax/`, `bin/`, `obj/`, `user_skills/`, caches,
+`*.bak`/`*.tmp`/lock files, and generated run artifacts. The package listing
+must diff empty against the whitelist before release.

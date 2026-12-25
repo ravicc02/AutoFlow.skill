@@ -26,6 +26,7 @@ from autoflow_core import (  # noqa: E402
     refresh_ready,
     register_step_artifacts,
     recommend_recipe,
+    record_iteration,
     revise_step,
     save_json,
     save_run,
@@ -119,7 +120,7 @@ class AutoFlowTestCase(unittest.TestCase):
             },
         )
         with patch("autoflow_core.workflow_capabilities", return_value=workflow["capabilities"]):
-            approve_gate(workflow, state, manifest, paths, "plan", "User approved the complete work plan")
+            approve_gate(workflow, state, manifest, paths, "plan", "User approved the complete work plan", user_ref="test-user-msg-1")
         save_run(state, manifest, paths)
         return workflow_path, workflow, state, manifest, paths
 
@@ -183,6 +184,7 @@ class AutoFlowTestCase(unittest.TestCase):
     def complete_step(self, workflow, state, manifest, paths, step_id, artifacts):
         refresh_ready(workflow, state)
         transition_step(workflow, state, manifest, paths, step_id, "running", "started", {})
+        record_iteration(workflow, state, step_id, "passed")
         transition_step(workflow, state, manifest, paths, step_id, "completed", "verified", artifacts)
 
     def make_office_artifacts(self, base=None, format_name="word", *, include_improve_report=True):
@@ -307,6 +309,7 @@ class AutoFlowTestCase(unittest.TestCase):
         self.assertEqual(state["steps"]["word"]["status"], "running")
         artifacts = self.make_office_artifacts(paths["submit"])
         report = load_json(artifacts["office.validation"])
+        record_iteration(workflow, state, "word", "passed")
         transition_step(workflow, state, manifest, paths, "word", "completed", "", artifacts)
         self.assertEqual(state["steps"]["word"]["status"], "completed")
         legacy_artifacts = self.make_office_artifacts(paths["submit"])
@@ -389,6 +392,7 @@ class AutoFlowTestCase(unittest.TestCase):
                 transition_step(workflow, state, manifest, paths, "pages", "completed", "", output)
         self.assertFalse(manifest["artifacts"])
         save_json(batch / "P02.capture.json", receipts["P02"])
+        record_iteration(workflow, state, "pages", "passed")
         transition_step(workflow, state, manifest, paths, "pages", "completed", "", output)
         self.assertEqual(state["steps"]["pages"]["status"], "completed")
         # 模拟旧版已登记但未留回执的截图；就算整个目录哈希匹配，也不能作为新签收的凭据。
@@ -452,6 +456,13 @@ class AutoFlowTestCase(unittest.TestCase):
                 "issues_found": [],
                 "overall_pass": True,
                 "reviewer_notes": "test review",
+                "independent_review": {
+                    "reviewer_id": "reviewer-agent", "executor_id": "executor-agent",
+                    "record_id": "review-1",
+                    "items": [{"requirement_id": item["id"], "status": "passed",
+                               "location": "submit artifact"} for item in requirement_map["requirements"]
+                              if item["required"]],
+                },
             },
         )
 
@@ -462,7 +473,7 @@ class AutoFlowTestCase(unittest.TestCase):
         self.assertTrue(state["gates"]["delivery"]["active"])
         self.assertEqual(state["gates"]["delivery"]["status"], "pending")
         with self.assertRaisesRegex(AutoFlowError, "not marked passed|delivery_review"):
-            approve_gate(workflow, state, manifest, paths, "delivery", "User accepted the Word delivery")
+            approve_gate(workflow, state, manifest, paths, "delivery", "User accepted the Word delivery", user_ref="test-user-msg-1")
         self.prepare_delivery_review(workflow, manifest, paths)
         review = gate_review_packet(workflow, state, manifest, paths, "delivery")
         self.assertEqual(review["gate"], "delivery")
@@ -471,7 +482,7 @@ class AutoFlowTestCase(unittest.TestCase):
         self.assertEqual(review["validation_errors"], [])
         self.assertTrue(Path(review["review_file"]).is_absolute())
         self.assertIn("known limitations or an explicit statement that none remain", review["required_display"])
-        approve_gate(workflow, state, manifest, paths, "delivery", "User accepted the Office delivery")
+        approve_gate(workflow, state, manifest, paths, "delivery", "User accepted the Office delivery", user_ref="test-user-msg-1")
         self.assertEqual(state["status"], "completed")
 
     def test_delivery_review_detects_misplaced_or_incomplete_inventory_before_signoff(self):
@@ -496,7 +507,7 @@ class AutoFlowTestCase(unittest.TestCase):
             self.assertFalse(packet["ready_for_decision"])
             self.assertTrue(packet["validation_errors"])
             with self.assertRaises(AutoFlowError):
-                approve_gate(workflow, state, manifest, paths, "delivery", "签收")
+                approve_gate(workflow, state, manifest, paths, "delivery", "签收", user_ref="test-user-msg-1")
         save_json(paths["delivery_review"], good)
         self.assertTrue(gate_review_packet(workflow, state, manifest, paths, "delivery")["ready_for_decision"])
 
@@ -523,7 +534,7 @@ class AutoFlowTestCase(unittest.TestCase):
         save_json(review_file, review)
         packet = gate_review_packet(workflow, state, manifest, paths, "delivery")
         self.assertTrue(packet["ready_for_decision"], packet["validation_errors"])
-        approve_gate(workflow, state, manifest, paths, "delivery", "确认 Word 和 PPT")
+        approve_gate(workflow, state, manifest, paths, "delivery", "确认 Word 和 PPT", user_ref="test-user-msg-1")
         self.assertEqual(state["status"], "completed")
 
     def test_word_delivery_does_not_require_out_of_scope_course_evidence(self):
@@ -545,7 +556,7 @@ class AutoFlowTestCase(unittest.TestCase):
         save_json(paths["requirement_map"], requirement_map)
         review = gate_review_packet(workflow, state, manifest, paths, "delivery")
         self.assertTrue(review["ready_for_decision"], review["validation_errors"])
-        approve_gate(workflow, state, manifest, paths, "delivery", "确认 Word 交付范围")
+        approve_gate(workflow, state, manifest, paths, "delivery", "确认 Word 交付范围", user_ref="test-user-msg-1")
         self.assertEqual(state["status"], "completed")
         self.assertEqual(load_json(paths["requirement_map"])["requirements"][-1]["validation"]["status"], "pending")
 
@@ -554,7 +565,7 @@ class AutoFlowTestCase(unittest.TestCase):
         workflow, state, manifest, paths = load_run(workflow_path)
         paths["work_plan"].write_text(COMPLETE_PLAN, encoding="utf-8")
         with self.assertRaisesRegex(AutoFlowError, "at least one requirement"):
-            approve_gate(workflow, state, manifest, paths, "plan", "User approved the plan")
+            approve_gate(workflow, state, manifest, paths, "plan", "User approved the plan", user_ref="test-user-msg-1")
 
     def test_office_acceptance_rejects_stale_validation_report(self):
         _, workflow, state, manifest, paths = self.init("document")
@@ -701,7 +712,7 @@ class AutoFlowTestCase(unittest.TestCase):
         self.assertEqual(review["gate"], "visual")
         self.assertEqual(review["artifacts"][0]["id"], "image.assets")
         self.assertIn("the actual images, rendered slides, or sampled video frames", review["required_display"])
-        approve_gate(workflow, state, manifest, paths, "visual", "User approved the displayed screenshots")
+        approve_gate(workflow, state, manifest, paths, "visual", "User approved the displayed screenshots", user_ref="test-user-msg-1")
         self.assertIn("word", refresh_ready(workflow, state))
 
     def test_vmware_batch_resume_rejects_unfinished_figures(self):
@@ -760,6 +771,7 @@ class AutoFlowTestCase(unittest.TestCase):
         Image.new("RGB", (160, 90)).save(second)
         figures["linux-result"]["sha256"] = hash_path(second)
         save_json(review_path, {"figures": figures})
+        record_iteration(workflow, state, "image", "passed")
         transition_step(workflow, state, manifest, paths, "image", "completed", "整批完成", output)
         self.assertEqual(state["steps"]["execute"]["attempts"], 1)
         self.assertEqual(state["steps"]["image"]["attempts"], 1)
@@ -811,6 +823,7 @@ class AutoFlowTestCase(unittest.TestCase):
         save_json(paths["requirement_map"], data)
         save_json(review_path, {"figures": {"F03": {**base, **good,
                                                    "lines_displayed": ["Windows 11 专业版"]}}})
+        record_iteration(workflow, state, "image", "passed")
         transition_step(workflow, state, manifest, paths, "image", "completed", "ok", output)
         self.assertEqual(state["gates"]["visual"]["status"], "pending")
 
@@ -880,7 +893,7 @@ class AutoFlowTestCase(unittest.TestCase):
             }
         )
         save_json(paths["source_plan"], source_plan)
-        approve_gate(workflow, state, manifest, paths, "source", "User selected candidate 1")
+        approve_gate(workflow, state, manifest, paths, "source", "User selected candidate 1", user_ref="test-user-msg-1")
         self.assertIn("build", refresh_ready(workflow, state))
         self.assertEqual(validate_run(workflow, state, manifest, paths), [])
 
@@ -1153,7 +1166,7 @@ class AutoFlowTestCase(unittest.TestCase):
                 "planned_figures": [],
             },
         )
-        approve_gate(workflow, state, manifest, paths, "plan", "User approved the custom DAG")
+        approve_gate(workflow, state, manifest, paths, "plan", "User approved the custom DAG", user_ref="test-user-msg-1")
         with self.assertRaises(AutoFlowError):
             sync_planning_state(workflow, state)
 
@@ -1549,7 +1562,7 @@ class AutoFlowTestCase(unittest.TestCase):
             "requirements": [{"id": "R1", "description": "Outputs", "required": True, "acceptance": "Both exist", "evidence_artifacts": ["task.result", "downstream.result"], "validation": {"status": "passed"}}],
             "planned_figures": [],
         })
-        approve_gate(workflow, state, manifest, paths, "plan", "User approved")
+        approve_gate(workflow, state, manifest, paths, "plan", "User approved", user_ref="test-user-msg-1")
         self.complete_step(workflow, state, manifest, paths, "task", {"task.result": self.make_artifact("task.json", "{}")})
         downstream = paths["submit"] / "downstream.txt"
         downstream.write_text("result", encoding="utf-8")

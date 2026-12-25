@@ -33,3 +33,9 @@ Do not package `.autoflow/runtime`, `.venv`, `venv`, `node_modules`, package-man
 ## Isolation and verification
 
 Run destructive or write-producing verification in `<run>/.autoflow/intermediate/verification/<step-id>/` or in the original intermediate project, never in `submit/`. After final packaging, allow only `package_submission.py --verify-only` against the published delivery.
+
+Credentials for image/Word backends come from the env file outside the skill
+tree (`$AUTOFLOW_ENV_FILE`, then `<skill parent>/_autoflow_private/.env`,
+then legacy skill-root `.env`); see [init](init.md). Never copy credentials
+into the run directory, `submit/`, or the skill package. External binaries
+such as `officecli` must be pre-installed by the user and on `PATH`.

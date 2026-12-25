@@ -7,26 +7,75 @@
       "id": "R1",
       "present": true,
       "correct": true,
-      "evidence_artifacts": ["project.source", "task.result", "image.assets"],
+      "evidence_artifacts": [
+        "project.source",
+        "task.result",
+        "image.assets"
+      ],
       "notes": "启动与 CRUD 冒烟测试通过，截图已获用户批准。"
     },
     {
       "id": "R2",
       "present": true,
       "correct": true,
-      "evidence_artifacts": ["office.document", "office.validation"],
+      "evidence_artifacts": [
+        "office.document",
+        "office.validation"
+      ],
       "notes": "Word 验证和渲染检查通过。"
     }
   ],
   "artifact_results": [
-    {"id": "project.source", "present": true, "correct": true, "notes": "可运行项目"},
-    {"id": "task.result", "present": true, "correct": true, "notes": "验证记录"},
-    {"id": "image.assets", "present": true, "correct": true, "notes": "已批准截图"},
-    {"id": "office.document", "present": true, "correct": true, "notes": "最终报告"},
-    {"id": "office.validation", "present": true, "correct": true, "notes": "报告验收记录"}
+    {
+      "id": "project.source",
+      "present": true,
+      "correct": true,
+      "notes": "可运行项目"
+    },
+    {
+      "id": "task.result",
+      "present": true,
+      "correct": true,
+      "notes": "验证记录"
+    },
+    {
+      "id": "image.assets",
+      "present": true,
+      "correct": true,
+      "notes": "已批准截图"
+    },
+    {
+      "id": "office.document",
+      "present": true,
+      "correct": true,
+      "notes": "最终报告"
+    },
+    {
+      "id": "office.validation",
+      "present": true,
+      "correct": true,
+      "notes": "报告验收记录"
+    }
   ],
   "issues_found": [],
   "overall_pass": true,
   "reviewer_notes": "全部要求和产物已逐项检查。",
-  "updated_at": "2026-07-17T00:00:00+00:00"
+  "updated_at": "2026-07-17T00:00:00+00:00",
+  "independent_review": {
+    "reviewer_id": "reviewer-session-2",
+    "executor_id": "executor-session-1",
+    "record_id": "independent-review-001",
+    "items": [
+      {
+        "requirement_id": "R1",
+        "status": "passed",
+        "location": "project.source 启动日志与 image.assets 截图逐项核对"
+      },
+      {
+        "requirement_id": "R2",
+        "status": "passed",
+        "location": "office.document 第2页目录、第3-10页正文与 office.validation 报告"
+      }
+    ]
+  }
 }

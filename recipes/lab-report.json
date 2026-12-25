@@ -1,22 +1,33 @@
 {
   "name": "lab-report",
-  "description": "实操 Word：完整执行、留实操记录、据结果配图并审阅、制作和验收 Word、组装交付。仅用已有材料时裁掉未委托步骤。",
+  "description": "实操 Word：完整执行、留实操记录、据结果配图并经 VISUAL_STOP 样例/配图审批（image 步 gate_after visual，office 步前）、制作和验收 Word 并经成稿视觉审批（word 步 gate_after visual，打包前）、组装交付。仅用已有材料时裁掉未委托步骤，但 Word 报告 VISUAL_STOP 不可 not_applicable。",
   "steps": [
     {
       "id": "execute",
       "module": "task",
       "action": "execute",
       "needs": [],
-      "inputs": ["request"],
-      "outputs": ["task.result", "task.run_artifacts"],
+      "inputs": [
+        "request"
+      ],
+      "outputs": [
+        "task.result",
+        "task.run_artifacts"
+      ],
       "validator": "artifacts_exist"
     },
     {
       "id": "image",
       "module": "image",
       "action": "ai",
-      "needs": ["execute"],
-      "inputs": ["request", "task.result", "task.run_artifacts"],
+      "needs": [
+        "execute"
+      ],
+      "inputs": [
+        "request",
+        "task.result",
+        "task.run_artifacts"
+      ],
       "outputs": [
         "image.assets"
       ],
@@ -27,15 +38,22 @@
       "id": "word",
       "module": "office",
       "action": "fill",
-      "needs": ["image"],
-      "inputs": ["request", "task.result", "image.assets"],
+      "needs": [
+        "image"
+      ],
+      "inputs": [
+        "request",
+        "task.result",
+        "image.assets"
+      ],
       "outputs": [
         "office.document",
         "office.validation",
         "improve.report"
       ],
       "validator": "office_acceptance",
-      "format": "word"
+      "format": "word",
+      "gate_after": "visual"
     },
     {
       "id": "package",

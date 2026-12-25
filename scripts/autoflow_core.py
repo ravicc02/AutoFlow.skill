@@ -143,6 +143,114 @@ def _new_step_state(status: str = "pending") -> dict[str, Any]:
     }
 
 
+DEFAULT_BUDGET = {"max_revisions": 3, "max_total_attempts": 30, "wall_clock_hours": 4,
+                  "max_step_iterations": 5, "enforce_iterations": True}
+
+
+def workflow_budget(workflow: dict[str, Any]) -> dict[str, Any]:
+    """Run-level budget; old workflows without one get defaults (no iteration enforcement)."""
+    raw = workflow.get("budget")
+    if not isinstance(raw, dict):
+        return {**DEFAULT_BUDGET, "enforce_iterations": False}
+    budget = {**DEFAULT_BUDGET, **{k: v for k, v in raw.items() if k in DEFAULT_BUDGET}}
+    return budget
+
+
+def budget_usage(workflow: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]:
+    budget = workflow_budget(workflow)
+    total_attempts = sum(int(i.get("attempts", 0)) for i in state.get("steps", {}).values())
+    created = str(state.get("created_at") or workflow.get("created_at") or "")
+    wall = _elapsed_seconds(created) if created else 0
+    return {"max_revisions": budget["max_revisions"], "revisions_used": int(state.get("revision", 0)),
+            "max_total_attempts": budget["max_total_attempts"], "total_attempts": total_attempts,
+            "wall_clock_hours": budget["wall_clock_hours"], "wall_clock_seconds": wall,
+            "max_step_iterations": budget["max_step_iterations"]}
+
+
+def _budget_exceeded(workflow: dict[str, Any], state: dict[str, Any]) -> str | None:
+    u = budget_usage(workflow, state)
+    if u["revisions_used"] >= u["max_revisions"]:
+        return f"revision budget exhausted ({u['revisions_used']}/{u['max_revisions']})"
+    if u["total_attempts"] >= u["max_total_attempts"]:
+        return f"total attempt budget exhausted ({u['total_attempts']}/{u['max_total_attempts']})"
+    if u["wall_clock_seconds"] >= u["wall_clock_hours"] * 3600:
+        return f"wall-clock budget exhausted ({u['wall_clock_seconds']}s >= {u['wall_clock_hours']}h)"
+    return None
+
+
+def _raise_budget(workflow: dict[str, Any], state: dict[str, Any], action: str) -> None:
+    reason = _budget_exceeded(workflow, state)
+    if reason:
+        done = [k for k, v in state.get("steps", {}).items() if v.get("status") in {"completed", "skipped"}]
+        pending = [k for k, v in state.get("steps", {}).items() if v.get("status") not in {"completed", "skipped"}]
+        raise AutoFlowError(
+            f"Budget exceeded, cannot {action}: {reason}. Run is blocked; do not continue on your own. "
+            f"Passed steps: {done or '[]'}; unfinished steps: {pending or '[]'}. "
+            "Present this list to the user with degraded-delivery options "
+            "(deliver passed artifacts with unfinished items marked, extend budget with user approval, or stop).")
+
+
+def failure_fingerprint(failed_checks: list[str]) -> str:
+    ids = sorted({str(c).strip() for c in failed_checks if str(c).strip()})
+    return hashlib.sha256("|".join(ids).encode()).hexdigest()[:16] if ids else ""
+
+
+def record_iteration(workflow: dict[str, Any], state: dict[str, Any], step_id: str,
+                     result: str, failed_checks: list[str] | None = None,
+                     artifact_hash: str = "", note: str = "") -> dict[str, Any]:
+    """Record one in-step generate->validate iteration (plan item 3 + fingerprint for item 2)."""
+    if step_id not in state.get("steps", {}):
+        raise AutoFlowError(f"Unknown step: {step_id}")
+    if result not in {"passed", "failed"}:
+        raise AutoFlowError("iteration result must be passed or failed")
+    step_state = state["steps"][step_id]
+    revision = int(step_state.get("revision", 0))
+    iterations = step_state.setdefault("iterations", [])
+    in_revision = [i for i in iterations if i.get("revision") == revision]
+    cap = int(workflow_budget(workflow)["max_step_iterations"])
+    if len(in_revision) >= cap:
+        raise AutoFlowError(
+            f"Step {step_id} exhausted its in-step iteration budget ({cap}) in revision {revision}; "
+            "stop regenerating, diagnose, and ask the user or revise with a changed strategy.")
+    fingerprint = failure_fingerprint(failed_checks or []) if result == "failed" else ""
+    record = {"revision": revision, "index": len(in_revision) + 1, "result": result,
+              "failed_checks": sorted({str(c).strip() for c in (failed_checks or []) if str(c).strip()}),
+              "failure_fingerprint": fingerprint, "artifact_hash": artifact_hash,
+              "note": note, "at": utc_now()}
+    iterations.append(record)
+    if fingerprint:
+        step_state.setdefault("failure_fingerprints", []).append(fingerprint)
+    state["updated_at"] = utc_now()
+    return record
+
+
+def write_checkpoint(workflow: dict[str, Any], state: dict[str, Any],
+                     manifest: dict[str, Any], paths: dict[str, Path], event: str) -> Path:
+    """One-page progress summary for context recovery (plan item 17)."""
+    usage = budget_usage(workflow, state)
+    lines = [f"# AutoFlow checkpoint — {workflow.get('name','')}", "",
+             f"- workflow: {workflow.get('workflow_id','')}", f"- event: {event}",
+             f"- status: {state.get('status','')}", f"- revision: {state.get('revision',0)}",
+             f"- budget: revisions {usage['revisions_used']}/{usage['max_revisions']}, "
+             f"attempts {usage['total_attempts']}/{usage['max_total_attempts']}, "
+             f"wall {usage['wall_clock_seconds']}s/{usage['wall_clock_hours']}h", "",
+             "## Steps"]
+    for step in workflow.get("steps", []):
+        st = state.get("steps", {}).get(step["id"], {})
+        lines.append(f"- {step['id']}: {st.get('status','?')} attempts={st.get('attempts',0)} "
+                     f"iterations={len(st.get('iterations',[]))}")
+    lines += ["", "## Gates"] + [f"- {g}: {state.get('gates',{}).get(g,{}).get('status','?')}"
+                                  for g in GATE_NAMES]
+    lines += ["", "## Artifacts"] + [f"- {a.get('producer')}::{a.get('id')} {str(a.get('sha256',''))[:12]}"
+                                      for a in manifest.get("artifacts", [])]
+    lines += ["", "## Current candidate", f"- {state.get('current_candidate','(none)')}",
+              "", "恢复时先读本文件并运行 status，再动手。"]
+    target = paths["config"] / "checkpoint.md"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return target
+
+
 def load_json(path: Path) -> dict[str, Any]:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -251,7 +359,10 @@ def integration_catalog() -> list[dict[str, Any]]:
             if not str(manifest.get(field, "")).strip():
                 errors.append(f"missing {field}")
         if manifest.get("self_contained") is not True:
-            errors.append("self_contained must be true")
+            deps = manifest.get("external_dependencies")
+            if not (isinstance(deps, list) and deps and all(
+                    isinstance(d, dict) and str(d.get("name", "")).strip() for d in deps)):
+                errors.append("self_contained=false requires declared external_dependencies")
         if manifest.get("external_user_skill_required") is not False:
             errors.append("external_user_skill_required must be false")
         if manifest.get("source_checkout_required") is not False:
@@ -315,6 +426,8 @@ def _run_layout_paths(output_dir: Path) -> dict[str, Path]:
         "requirement_map": config / "requirement_map.json",
         "delivery_review": config / "delivery_review.json",
         "source_plan": intermediate / "plans" / "source_candidates.json",
+        "facts": config / "facts.json",
+        "checkpoint": config / "checkpoint.md",
     }
 
 
@@ -340,6 +453,8 @@ def workflow_paths(workflow_path: Path) -> dict[str, Path]:
         "requirement_map": config / "requirement_map.json",
         "delivery_review": config / "delivery_review.json",
         "source_plan": internal / "intermediate" / "plans" / "source_candidates.json",
+        "facts": config / "facts.json",
+        "checkpoint": config / "checkpoint.md",
     }
 
 
@@ -814,6 +929,11 @@ def initialize_run(request_file: Path, output_dir: Path | None, recipe_name: str
     if output_dir is None:
         output_dir = request_file.parent
     output_dir = output_dir.expanduser().resolve()
+    skill_root = Path(__file__).resolve().parent.parent
+    if output_dir == skill_root or skill_root in output_dir.parents:
+        raise AutoFlowError(
+            "Refusing to initialize a run inside the AutoFlow skill tree; "
+            "runtime artifacts must live in the task project, not the skill package.")
     if not request_file.is_file():
         raise AutoFlowError(f"Request file does not exist: {request_file}")
     layout = _run_layout_paths(output_dir)
@@ -870,6 +990,8 @@ def initialize_run(request_file: Path, output_dir: Path | None, recipe_name: str
         "recipe_selection": recipe_selection,
         "created_at": utc_now(),
         "steps": recipe["steps"],
+        "budget": dict(DEFAULT_BUDGET),
+        "deliverables": [],
         "capabilities": workflow_capabilities(recipe["steps"]),
     }
     validate_workflow_definition(workflow)
@@ -888,7 +1010,13 @@ def initialize_run(request_file: Path, output_dir: Path | None, recipe_name: str
             "visual": _new_gate(False, False, "not_applicable"),
             "delivery": _new_gate(True, False, "pending"),
         },
+        "created_at": utc_now(),
+        "current_candidate": "",
+        "closed": False,
     }
+    if any(s.get("module") == "office" and s.get("format") == "word" for s in workflow["steps"]):
+        # Word reports always pass a sample visual gate before bulk generation (item 8).
+        state["gates"]["visual"] = _new_gate(True, False, "pending")
     manifest = {
         "schema_version": SCHEMA_VERSION,
         "workflow_id": workflow_id,
@@ -915,6 +1043,7 @@ def initialize_run(request_file: Path, output_dir: Path | None, recipe_name: str
         "issues_found": [],
         "overall_pass": False,
         "reviewer_notes": "",
+        "independent_review": {"reviewer_id": "", "executor_id": "", "record_id": "", "items": []},
         "updated_at": utc_now(),
     }
     work_plan = f"""# AutoFlow Work Plan — {output_dir.name}
@@ -956,6 +1085,10 @@ def initialize_run(request_file: Path, output_dir: Path | None, recipe_name: str
     save_json(layout["manifest"], manifest)
     save_json(layout["requirement_map"], requirement_map)
     save_json(layout["delivery_review"], delivery_review)
+    save_json(layout["facts"], {"$schema": "autoflow/facts/1.0", "workflow_id": workflow_id,
+                                "facts": {}, "forbidden_aliases": [], "terms": {},
+                                "updated_at": utc_now()})
+    write_checkpoint(workflow, state, manifest, layout, "init")
     layout["work_plan"].write_text(work_plan, encoding="utf-8")
     return workflow_path
 
@@ -1103,6 +1236,20 @@ def validate_workflow_definition(workflow: dict[str, Any]) -> None:
             raise AutoFlowError(f"Step {step_id} may use VISUAL_STOP only for image, office, or video modules")
         ids.append(step_id)
 
+    budget = workflow.get("budget")
+    if budget is not None:
+        if not isinstance(budget, dict):
+            raise AutoFlowError("workflow.budget must be an object")
+        for key in ("max_revisions", "max_total_attempts", "max_step_iterations"):
+            if key in budget and (not isinstance(budget[key], int) or isinstance(budget[key], bool) or budget[key] < 1):
+                raise AutoFlowError(f"workflow.budget.{key} must be a positive integer")
+        if "wall_clock_hours" in budget and not (isinstance(budget["wall_clock_hours"], (int, float)) and budget["wall_clock_hours"] > 0):
+            raise AutoFlowError("workflow.budget.wall_clock_hours must be positive")
+    deliverables = workflow.get("deliverables", [])
+    if not isinstance(deliverables, list) or any(not isinstance(d, dict) or not str(d.get("id","")).strip() for d in deliverables):
+        raise AutoFlowError("workflow.deliverables must be an array of objects with id")
+    if len({d["id"] for d in deliverables}) != len(deliverables):
+        raise AutoFlowError("workflow.deliverables ids must be unique")
     known = set(ids)
     for step in steps:
         step_id = step["id"]
@@ -1293,6 +1440,22 @@ def validate_requirement_map(
             if not any(producer == step["id"] for producer, _ in capture_ids):
                 raise AutoFlowError(f"Browser capture step {step['id']} requires planned_figures")
 
+    inherited = data.get("inherited_requirement_ids")
+    if inherited is not None:
+        if not isinstance(inherited, list):
+            raise AutoFlowError("requirement_map.inherited_requirement_ids must be an array")
+        missing_inherited = sorted(set(inherited) - seen)
+        if missing_inherited and not data.get("inheritance_removal_user_ref"):
+            raise AutoFlowError(
+                "Revision dropped inherited requirements without user approval: "
+                + ", ".join(missing_inherited))
+    defects = data.get("defect_regression", [])
+    if not isinstance(defects, list):
+        raise AutoFlowError("requirement_map.defect_regression must be an array")
+    has_image_step = any(s.get("module") == "image" and not s.get("optional") for s in workflow["steps"])
+    has_word_step = any(s.get("module") == "office" and s.get("format") == "word" for s in workflow["steps"])
+    if (has_image_step or data.get("figures_required")) and not figures and data.get("status") == "verified":
+        raise AutoFlowError("planned_figures must not be empty for a figure task (revision shrinkage is rejected)")
     if for_delivery:
         if data.get("status") != "verified":
             raise AutoFlowError("requirement_map.json.status must be verified before DELIVERY_STOP approval")
@@ -1377,6 +1540,24 @@ def validate_delivery_review(
     if remaining:
         missing = ", ".join(f"{producer}::{artifact_id}" for artifact_id, producer in sorted(remaining))
         raise AutoFlowError(f"delivery_review.json is missing artifact results: {missing}")
+    review = data.get("independent_review")
+    if not isinstance(review, dict):
+        raise AutoFlowError("delivery_review.json must contain independent_review (executor self-review is not accepted)")
+    reviewer = str(review.get("reviewer_id", "")).strip()
+    executor = str(review.get("executor_id", "")).strip()
+    if not reviewer or not executor or reviewer == executor:
+        raise AutoFlowError("independent_review.reviewer_id must differ from executor_id")
+    if not str(review.get("record_id", "")).strip():
+        raise AutoFlowError("independent_review.record_id is required")
+    items = review.get("items")
+    if not isinstance(items, list):
+        raise AutoFlowError("independent_review.items must be an array")
+    reviewed = {str(i.get("requirement_id", "")): i for i in items if isinstance(i, dict)}
+    if set(reviewed) != required_ids:
+        raise AutoFlowError("independent_review must cover every required requirement exactly once")
+    for rid, item in reviewed.items():
+        if item.get("status") != "passed" or not str(item.get("location", "")).strip():
+            raise AutoFlowError(f"independent_review item {rid} must be passed with a location")
     return data
 
 
@@ -1437,7 +1618,9 @@ def requires_word_improvement(step: dict[str, Any]) -> bool:
     return action in {"create", "fill", "edit"} and not mechanical_edit
 
 
-def validate_office_acceptance(artifacts: dict[str, Path], *, require_word_improvement: bool = False) -> None:
+def validate_office_acceptance(
+    artifacts: dict[str, Path], *, require_word_improvement: bool = False, require_word_outline: bool = False
+) -> None:
     document = artifacts.get("office.document")
     report_path = artifacts.get("office.validation")
     if not document or not document.is_file() or document.suffix.lower() not in {".docx", ".pptx", ".xlsx"}:
@@ -1473,6 +1656,7 @@ def validate_office_acceptance(artifacts: dict[str, Path], *, require_word_impro
         for item in checks
     ):
         raise AutoFlowError("Word requires a passed word_improvement_review from validate_office.py (see modules/improve.md)")
+    word_info = None
     if require_word_improvement:
         # 完成和签收时重核实物；仅有 passed 标签不能代替润色报告。
         from validate_office import inspect_docx, sha256, word_improvement_review
@@ -1491,11 +1675,30 @@ def validate_office_acceptance(artifacts: dict[str, Path], *, require_word_impro
             raise AutoFlowError("improve.report is missing or its SHA-256 has changed")
         if improve_artifact.resolve() != report_file.resolve():
             raise AutoFlowError("improve.report artifact does not match word_improvement_review")
-        passed, evidence = word_improvement_review(
-            {"word_improvement_review": review}, inspect_docx(document)["paragraphs"], actual_hash
-        )
+        word_info = inspect_docx(document)
+        passed, evidence = word_improvement_review({"word_improvement_review": review}, word_info["paragraphs"], actual_hash)
         if not passed:
             raise AutoFlowError("word_improvement_review: " + evidence)
+
+    if document.suffix.lower() == ".docx" and (require_word_outline or "outline_coverage" in report):
+        from validate_office import inspect_docx, needs_word_outline, validate_word_outline
+
+        if word_info is None:
+            word_info = inspect_docx(document)
+        record = report.get("outline_coverage")
+        if "outline_coverage" in report or needs_word_outline(word_info):
+            required = {"outline_coverage", "figure_placements", "outline_structure_review"}
+            passed_names = {item.get("name") for item in checks if item.get("status") == "passed"}
+            if not isinstance(record, dict) or not required <= passed_names:
+                raise AutoFlowError("Word requires outline_coverage, figure_placements and outline_structure_review from validate_office.py")
+            outline_checks, current = validate_word_outline(word_info, actual_hash, {
+                "require_outline_review": True,
+                "outline_coverage": record.get("path"),
+                "outline_structure_review": record.get("review"),
+            })
+            failed = [item["evidence"] for item in outline_checks if item["status"] == "failed"]
+            if failed or current is None or current["sha256"] != record.get("sha256"):
+                raise AutoFlowError("Word outline_coverage recheck failed: " + "; ".join(failed or ["plan SHA-256 changed"]))
 
 
 def validate_video_acceptance(artifacts: dict[str, Path]) -> None:
@@ -2116,6 +2319,7 @@ def transition_step(
     if target == "skipped" and not step.get("optional", False):
         raise AutoFlowError(f"Step {step_id} is not optional and cannot be skipped")
     if target == "running":
+        _raise_budget(workflow, state, f"start step {step_id}")
         blocker = _active_blocking_gate(state)
         if blocker:
             raise AutoFlowError(f"Step {step_id} is blocked by {blocker.upper()}_STOP")
@@ -2141,7 +2345,9 @@ def transition_step(
             validate_build_completion(artifacts, paths["source_plan"])
         if step.get("validator") == "office_acceptance":
             validate_office_acceptance(
-                artifacts, require_word_improvement=requires_word_improvement(step) or step.get("action") == "improve"
+                artifacts,
+                require_word_improvement=requires_word_improvement(step) or step.get("action") == "improve",
+                require_word_outline=step.get("action") in ("create", "fill"),
             )
         if step.get("validator") == "video_acceptance":
             validate_video_acceptance(artifacts)
@@ -2150,6 +2356,14 @@ def transition_step(
         validate_unpacked_final_locations(workflow, step, artifacts, paths["submit"])
         validate_capture_batch(workflow, step, paths["requirement_map"], artifacts, state["steps"][step_id]["revision"])
         validate_terminal_batch(workflow, step, paths["requirement_map"], artifacts)
+        if workflow_budget(workflow).get("enforce_iterations") and step.get("module") in {"office", "image"}:
+            st = state["steps"][step_id]
+            passed = [i for i in st.get("iterations", [])
+                      if i.get("revision") == int(st.get("revision", 0)) and i.get("result") == "passed"]
+            if not passed:
+                raise AutoFlowError(
+                    f"Step {step_id} has no passed in-step iteration record in this revision; "
+                    "record generate->validate iterations via the iteration command before completing.")
         register_step_artifacts(workflow, manifest, step, artifacts)
     elif artifacts:
         raise AutoFlowError("--artifact may only be used when completing a step")
@@ -2185,8 +2399,11 @@ def transition_step(
         state["gates"]["visual"]["required"] = True
         _set_gate(state, "visual", "pending", f"Visual artifacts from {step_id} require user review", True)
 
+    if target == "completed" and artifacts:
+        state["current_candidate"] = ";".join(f"{step_id}::{a}" for a in sorted(artifacts))
     refresh_ready(workflow, state)
     _refresh_delivery(workflow, state)
+    write_checkpoint(workflow, state, manifest, paths, f"transition {step_id}->{target}")
 
 
 def revise_step(
@@ -2202,6 +2419,19 @@ def revise_step(
         raise AutoFlowError("revise requires a non-empty reason")
     if state.get("status") == "completed" or state.get("gates", {}).get("delivery", {}).get("status") == "approved":
         raise AutoFlowError("A delivered workflow is immutable; initialize a new revision run")
+    _raise_budget(workflow, state, f"revise step {step_id}")
+    _fps = state.get("steps", {}).get(step_id, {}).get("failure_fingerprints", [])
+    if len(_fps) >= 2 and _fps[-1] == _fps[-2] and _fps[-1]:
+        raise AutoFlowError(
+            f"No-progress circuit breaker: step {step_id} failed with the same check fingerprint "
+            f"({_fps[-1]}) in two consecutive iterations; a third revise with the same strategy is refused. "
+            "Change strategy or ask the user.")
+    _iters = state.get("steps", {}).get(step_id, {}).get("iterations", [])
+    _hashes = [i.get("artifact_hash") for i in _iters if i.get("result") == "failed" and i.get("artifact_hash")]
+    if len(_hashes) >= 2 and _hashes[-1] == _hashes[-2]:
+        raise AutoFlowError(
+            f"No-progress circuit breaker: step {step_id} produced an unchanged artifact hash "
+            "across failed iterations; revise refused until the approach changes.")
     steps = _step_map(workflow)
     if step_id not in steps:
         raise AutoFlowError(f"Unknown step: {step_id}")
@@ -2313,9 +2543,13 @@ def revise_step(
             "at": now,
         }
     )
+    for deliverable in workflow.get("deliverables", []):
+        if deliverable.get("producer") in affected or deliverable.get("id") in affected_outputs:
+            deliverable["stale"] = True
     state["status"] = "running"
     state["updated_at"] = now
     refresh_ready(workflow, state)
+    write_checkpoint(workflow, state, manifest, paths, f"revise {step_id} r{revision}")
     return affected_order
 
 
@@ -2377,7 +2611,9 @@ def validate_delivery_signoff(
         validate_capture_batch(workflow, step, paths["requirement_map"], artifacts, step_state["revision"])
         if requires_word_improvement(step) or (step.get("module"), step.get("action")) == ("office", "improve"):
             validate_office_acceptance(
-                artifacts, require_word_improvement=requires_word_improvement(step) or step.get("action") == "improve"
+                artifacts,
+                require_word_improvement=requires_word_improvement(step) or step.get("action") == "improve",
+                require_word_outline=step.get("action") in ("create", "fill"),
             )
     try:
         validate_delivery_review(paths["delivery_review"], workflow, manifest, requirement_map)
@@ -2386,10 +2622,15 @@ def validate_delivery_signoff(
 
 
 def approve_gate(
-    workflow: dict[str, Any], state: dict[str, Any], manifest: dict[str, Any], paths: dict[str, Path], gate_name: str, note: str
+    workflow: dict[str, Any], state: dict[str, Any], manifest: dict[str, Any], paths: dict[str, Path],
+    gate_name: str, note: str, user_ref: str = "",
 ) -> None:
     if gate_name not in GATE_NAMES:
         raise AutoFlowError(f"Unknown gate: {gate_name}")
+    if not str(user_ref).strip():
+        raise AutoFlowError(
+            "Gate approval must bind to a real user message: pass --user-ref with the user "
+            "message/card-reply identifier. A note alone (self-approval) is refused.")
     if not note.strip():
         raise AutoFlowError("Gate approval requires a non-empty note quoting or summarizing explicit user approval")
     gate = state["gates"][gate_name]
@@ -2401,6 +2642,11 @@ def approve_gate(
         validate_workflow_definition(workflow)
         validate_capabilities(workflow)
         validate_requirement_map(paths["requirement_map"], workflow)
+        facts_path = paths.get("facts")
+        if facts_path is not None and facts_path.is_file():
+            facts = load_json(facts_path)
+            if facts.get("workflow_id") not in (None, workflow.get("workflow_id")):
+                raise AutoFlowError("facts.json workflow_id does not match workflow.json")
     elif gate_name == "source":
         validate_source_plan(paths["source_plan"], for_approval=True)
         _refresh_manifest_artifact(manifest, "source.plan")
@@ -2423,7 +2669,9 @@ def approve_gate(
         if artifact_errors:
             raise AutoFlowError("Delivery artifact validation failed: " + "; ".join(artifact_errors))
 
+    state["gates"][gate_name]["approved_user_ref"] = str(user_ref).strip()
     _set_gate(state, gate_name, "approved", note.strip(), False)
+    write_checkpoint(workflow, state, manifest, paths, f"approve {gate_name}")
     if gate_name == "delivery":
         state["status"] = "completed"
     else:
@@ -2450,6 +2698,8 @@ def set_gate_state(
         if validate_source_plan(paths["source_plan"]) != "no_suitable_project":
             raise AutoFlowError("SOURCE_STOP is not applicable only after a validated no-candidate search")
     if target == "not_applicable" and gate_name == "visual":
+        if any(s.get("module") == "office" and s.get("format") == "word" for s in workflow["steps"]):
+            raise AutoFlowError("VISUAL_STOP is mandatory for Word report workflows and cannot be not_applicable")
         visual_steps = [step for step in workflow["steps"] if step.get("gate_after") == "visual"]
         if any(state["steps"][step["id"]]["status"] != "skipped" for step in visual_steps):
             raise AutoFlowError("VISUAL_STOP is not applicable only when every visual-gated step is skipped")
@@ -2529,6 +2779,22 @@ def validate_run(
             validate_source_plan(paths["source_plan"], for_approval=True)
         except AutoFlowError as exc:
             errors.append(str(exc))
+    exceeded = _budget_exceeded(workflow, state)
+    if exceeded and state.get("status") not in {"completed"}:
+        errors.append(f"Budget exceeded: {exceeded}")
+    submit = paths.get("submit")
+    if submit is not None and submit.is_dir():
+        for junk in sorted(submit.rglob("*")):
+            name = junk.name.lower()
+            if junk.is_file() and (name.endswith((".bak", ".tmp", ".swp")) or name.startswith("~$")):
+                errors.append(f"Submit contains junk/backup/lock file: {junk}")
+    for deliverable in workflow.get("deliverables", []):
+        if deliverable.get("stale"):
+            errors.append(f"Deliverable {deliverable.get('id')} is stale after revision; revalidate it")
+        docx_hash = deliverable.get("docx_sha256")
+        pdf_hash = deliverable.get("pdf_source_docx_sha256")
+        if deliverable.get("pdf_path") and docx_hash and pdf_hash != docx_hash:
+            errors.append(f"Deliverable {deliverable.get('id')} PDF was not exported from the current docx version")
     if state.get("status") == "completed" and state.get("gates", {}).get("delivery", {}).get("status") != "approved":
         errors.append("A completed run must have an approved DELIVERY_STOP")
     if state.get("gates", {}).get("delivery", {}).get("status") == "approved":
@@ -2540,6 +2806,19 @@ def validate_run(
         except AutoFlowError as exc:
             errors.append(str(exc))
     return errors
+
+
+def close_run(workflow: dict[str, Any], state: dict[str, Any], reason: str, user_ref: str = "") -> None:
+    """Explicitly close an abandoned workflow instead of leaving it running (item 18)."""
+    if not reason.strip():
+        raise AutoFlowError("close requires a non-empty reason")
+    if state.get("status") == "completed":
+        raise AutoFlowError("A completed workflow cannot be closed as abandoned")
+    state["status"] = "closed"
+    state["closed"] = True
+    state["closed_reason"] = reason.strip()
+    state["closed_user_ref"] = str(user_ref).strip()
+    state["updated_at"] = utc_now()
 
 
 def save_run(state: dict[str, Any], manifest: dict[str, Any], paths: dict[str, Path]) -> None:
@@ -2806,6 +3085,7 @@ def gate_review_packet(
                     "absolute WORK_PLAN.md path",
                 ],
                 "decision_prompt": "Approve this plan, or identify the step/scope/output that must change.",
+                "decision_options": ["approve", "needs_revision"],
             }
         )
         return packet
@@ -2915,6 +3195,7 @@ def gate_review_packet(
                 "absolute delivery_review.json path",
             ],
             "decision_prompt": "Sign off the final delivery, or identify the deliverable or requirement that must be revised.",
+            "decision_options": ["approve", "needs_revision"],
         }
     )
     return packet
@@ -2972,6 +3253,9 @@ def status_summary(
             for name in GATE_NAMES
         },
         "artifact_count": len(manifest.get("artifacts", [])),
+        "budget": budget_usage(workflow, state),
+        "current_candidate": state.get("current_candidate", ""),
+        "revision": state.get("revision", 0),
     }
     if include_timings:
         payload["revision"] = state.get("revision", 0)

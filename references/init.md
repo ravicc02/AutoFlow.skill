@@ -29,23 +29,30 @@ python -m pip install -r requirements.txt
 | Mermaid diagrams | `mmdc --version` | `npm install -g @mermaid-js/mermaid-cli` |
 | D2 diagrams | `d2 --version` | Use the host package manager or the [official D2 installer](https://d2lang.com/tour/install/). |
 | PlantUML diagrams | `plantuml -version` | Install PlantUML and its required Java runtime. |
-| Office documents | `officecli --version` | Follow the platform-specific installer in `integrations/officecli/SKILL.md`. |
+| Office documents | `officecli --version` | External dependency: `officecli` must be pre-installed by the user and on `PATH` (not bundled with the skill). Follow the platform-specific installer in `integrations/officecli/SKILL.md` only with user approval. |
 | Video processing | `ffmpeg -version` | Use the host package manager, for example `winget install --id Gyan.FFmpeg -e`, `brew install ffmpeg`, or `sudo apt-get install ffmpeg`. |
 
 Do not create image API credentials or invent values for `BASEURL` or `APIKEY`.
 An unavailable AI-image route remains blocked until the user supplies valid
 credentials.
 
-AutoFlow reads a client-neutral `.env` at the Skill root. Prefer `KEY=value`
-lines; legacy `KEY:value` lines remain readable for compatibility. Run the
-capability check once before a batch and do not print secret values:
+AutoFlow reads a client-neutral `.env` **outside the skill tree** so
+credentials are never packaged with the skill. Lookup order (first match
+wins, files are not merged): `$AUTOFLOW_ENV_FILE` if set, then
+`<skill parent>/_autoflow_private/.env`, then the legacy `<skill root>/.env`
+for compatibility with existing installations. New setups create the private
+file outside the skill; do not create a new `.env` inside the skill root.
+Prefer `KEY=value` lines; legacy `KEY:value` lines remain readable. The
+capability/env report returns the actual `env_file` path and `env_source`
+without exposing secret values. Run the capability check once before a batch
+and do not print secret values:
 
 ```bash
 python scripts/autoflow.py capabilities --json
 ```
 
-The AI report includes the configured image model, default resolution, retry
-limits, and missing validator fields without exposing `APIKEY` values. The
+The AI report includes the configured image model, default resolution, and retry
+limits without exposing `APIKEY` values. The
 default image settings are `IMAGE_MODEL=gpt-image-2.5`,
 `IMAGE_DEFAULT_RESOLUTION=4K` (batch tier, auto aspect ratio),
 `IMAGE_MAX_RETRIES=2`, and
@@ -54,14 +61,14 @@ For reference-image batch edits, `IMAGE_EDIT_MODEL` defaults to the main image
 model, `IMAGE_EDIT_DEFAULT_RESOLUTION=4K`, `IMAGE_EDIT_MAX_RETRIES=2`, and a
 blank `IMAGE_EDIT_FALLBACK_MODEL` disables fallback. Each model gets its own
 retry budget; a configured fallback runs only after the primary model fails.
-`WORD_AUTHORING_SKILL=auto` keeps automatic Word routing. Start the local
-settings page with `python scripts/settings_web.py` to edit these fields without
-printing API keys.
+Edit these fields in the resolved env file (see lookup order above) using [the example](../.env.example) as the field template; the example itself holds no real credentials. Prompt review
+uses the executing Agent and the [提示词结构规范](../modules/image.md#提示词结构规范),
+not a separate service.
 
 Office runtime locations are not configured in `.env`. With
 `WORD_AUTHORING_SKILL=auto`, the current router selects the checked-in
 `integrations/minimax-docx` package when it is available; otherwise it selects
-`officecli`. The Web setting can pin either backend or an installed GitHub
+`officecli`. `WORD_AUTHORING_SKILL` can pin either backend or an installed GitHub
 Skill explicitly. A missing pinned Skill blocks Word authoring rather than
 falling back. `officecli` remains required for common validation/rendering
 and for PPT/Excel. Check the selected backend with `capabilities --json` and

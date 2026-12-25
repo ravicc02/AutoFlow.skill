@@ -1,36 +1,15 @@
-"""
-Prompt JSON Validator for AutoFlow.
+"""Local structure checks for AutoFlow. The executing Agent reviews prompt semantics.
 
-Three-layer validation:
-  Layer 0 — STRUCTURAL: local-only, checks all required fields exist (no API needed)
-  Layer 1 — REQUIREMENT: checks each image matches WORK_PLAN scoring items (needs API + vision)
-  Layer 2 — CONSISTENCY: checks prompt semantics, forbidden terms, cross-image consistency (needs API)
-
-Usage:
-    # Layer 0 only (fast, local, no API)
     python validate_prompt.py --config prompt_config.json --mode structure
-
-    # Full three-layer validation (needs API)
-    python validate_prompt.py --config prompt_config.json --mode full
-
-    # With requirement-gating (Layer 1)
-    python validate_prompt.py --config prompt_config.json --mode full --requirements WORK_PLAN.md
-
-    # Auto-fix + output
-    python validate_prompt.py --config prompt_config.json --fix --output report.json
+    python validate_prompt.py --config prompt_config.json --mode full --requirements WORK_PLAN.md --output report.json
 """
 
 import argparse
 import json
-import os
 import sys
-import time
 from pathlib import Path
 from typing import Optional, List, Dict
 
-import requests
-
-from env_config import load_skill_env
 from image_request_context import resolve_request_context, terminal_reference
 from image_size import SIZE_MATRIX, resolve_batch_size
 
@@ -38,15 +17,6 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
-
-
-def skill_root() -> Path:
-    return Path(__file__).resolve().parent.parent
-
-
-def load_env_file() -> dict:
-    """Load the shared, client-neutral .env format."""
-    return load_skill_env(skill_root())
 
 
 # ── Layer 0: Structure validation (local, no API) ──────────────────────────
@@ -100,17 +70,6 @@ def parse_resolution(value: str) -> tuple[int, int] | None:
 
 def is_16_9_pair(width: int, height: int) -> bool:
     return abs((width / height) - (16 / 9)) < 0.03
-
-
-def normalize_layer_check(check: dict) -> dict:
-    normalized = dict(check)
-    if "result" not in normalized and "status" in normalized:
-        normalized["result"] = normalized.get("status")
-    if "issue" not in normalized and "message" in normalized:
-        normalized["issue"] = normalized.get("message")
-    if "affected_field" not in normalized and "target" in normalized:
-        normalized["affected_field"] = normalized.get("target")
-    return normalized
 
 
 def validate_structure(config: dict, config_dir: Path) -> dict:
@@ -401,171 +360,6 @@ def _find_unmarked_structural_checks(config: dict) -> List[Dict]:
     return results
 
 
-def build_validation_prompt(config_json: str, requirements_text: str = "") -> str:
-    """Build a validation prompt for the configured validator API."""
-    req_section = """
-## Requirement / WORK_PLAN excerpt
-
-No WORK_PLAN was provided. Skip requirement-only checks when evidence is insufficient.
-"""
-    if requirements_text:
-        req_section = f"""
-## Requirement / WORK_PLAN excerpt
-
-Use the following requirement context when judging route choice, image intent, and scoring alignment.
-
-```
-{requirements_text[:4000]}
-```
-"""
-
-    return f"""You are validating an AutoFlow image prompt configuration before generation.
-
-{req_section}
-
-Evaluate the config in two layers.
-
-Layer 1: requirement alignment
-- R1: each image should map to a plausible scoring or evidence need from the requirement or WORK_PLAN.
-- R2: txt2img vs img2img usage should be appropriate. If reference_image is present, the prompt should describe the desired change rather than restating the whole scene.
-
-Layer 2: internal consistency
-- C1: global_constraints must be structurally compatible with each image prompt.
-- C2: forbidden-term strategy must match each image asset_type.
-- C3: asset_type and mode must be compatible.
-- C4: prompts inside the same consistency_group must keep one coherent environment anchored by scene_anchor.
-- C5: resolution, aspect ratio, and asset_type must be compatible.
-- C6: image_policy schema v2.0 fields must be complete and internally consistent.
-
-Return ONLY valid JSON using this schema:
-{{
-  "stage": "pre_generation_static_check",
-  "overall_result": "pass|fail|warn",
-  "risk_level": "low|medium|high",
-  "summary": "one-sentence summary",
-  "layers": [
-    {{
-      "name": "requirement",
-      "enabled": true,
-      "checks": [
-        {{
-          "rule": "R1|R2",
-          "status": "pass|fail|warn|skipped",
-          "severity": "none|low|medium|high",
-          "target": "json.path",
-          "message": "what is wrong or why it passed",
-          "fix_suggestion": "specific fix"
-        }}
-      ]
-    }},
-    {{
-      "name": "consistency",
-      "enabled": true,
-      "checks": [
-        {{
-          "rule": "C1|C2|C3|C4|C5|C6",
-          "status": "pass|fail|warn|risk",
-          "severity": "none|low|medium|high",
-          "target": "json.path",
-          "message": "what is wrong or why it passed",
-          "fix_suggestion": "specific fix"
-        }}
-      ]
-    }}
-  ],
-  "failed_rules": ["C2"],
-  "risk_rules": ["C5"],
-  "can_generate_images": true,
-  "required_changes": [
-    {{
-      "path": "json.path",
-      "current": "current value summary",
-      "suggested": "suggested value",
-      "reason": "why it should change"
-    }}
-  ]
-}}
-
-Validate this prompt_config.json:
-
-```json
-{config_json}
-```
-"""
-
-
-VALIDATOR_SYSTEM_PROMPT = """You are a strict JSON prompt-config validator.
-
-Rules:
-1. Return JSON only. No markdown fences.
-2. The JSON must be directly parseable.
-3. Do not include explanatory prose outside the JSON object.
-4. Every check must have a concrete status and fix suggestion when applicable.
-5. Prefer precise field-level findings over vague feedback.
-"""
-
-
-def call_validator_api(
-    prompt: str,
-    base_url: str,
-    api_key: str,
-    model: str,
-    timeout: int = 120,
-    response_format: str = "",
-    reasoning_effort: str = "",
-) -> Optional[dict]:
-    """Call the configured validator API (OpenAI-compatible chat endpoint)."""
-    url = f"{base_url.rstrip('/')}/v1/chat/completions"
-
-    headers = {
-        "Authorization": f"Bearer {api_key}",
-        "Content-Type": "application/json"
-    }
-
-    payload = {
-        "model": model,
-        "messages": [
-            {"role": "system", "content": VALIDATOR_SYSTEM_PROMPT},
-            {"role": "user", "content": prompt}
-        ],
-        "temperature": 0.0,
-        "max_tokens": 4096
-    }
-    if response_format == "json_object":
-        payload["response_format"] = {"type": "json_object"}
-    if reasoning_effort:
-        payload["reasoning_effort"] = reasoning_effort
-
-    response = requests.post(url, headers=headers, json=payload, timeout=timeout)
-    response.raise_for_status()
-    result = response.json()
-
-    if "choices" not in result or not result["choices"]:
-        return None
-
-    content = result["choices"][0].get("message", {}).get("content", "")
-    if not content:
-        return None
-
-    # Try to parse the JSON response
-    content = content.strip()
-    # Remove markdown code block markers if present
-    if content.startswith("```"):
-        lines = content.split("\n")
-        if lines[0].startswith("```"):
-            lines = lines[1:]
-        if lines and lines[-1].strip() == "```":
-            lines = lines[:-1]
-        content = "\n".join(lines)
-
-    try:
-        return json.loads(content)
-    except json.JSONDecodeError as e:
-        print(f"Warning: Validator returned non-JSON response: {e}")
-        print(f"Raw response: {content[:500]}")
-        return {"error": "JSON parse failed", "raw": content[:1000]}
-
-
 def validate_config(
     config_path: Path,
     output_path: Optional[Path] = None,
@@ -573,20 +367,19 @@ def validate_config(
     mode: str = "full",
     requirements_path: Optional[Path] = None
 ) -> dict:
-    """Validate prompt_config.json."""
+    """Run local checks and hand off requirement and consistency review to the Agent."""
     if not config_path.exists():
         raise SystemExit(f"Config file not found: {config_path}")
 
     config = json.loads(config_path.read_text(encoding="utf-8"))
     config_dir = config_path.parent
-    config_json = json.dumps(config, ensure_ascii=False, indent=2)
 
-    print(f"=== Prompt JSON Validation ===")
+    print("=== Prompt JSON Validation ===")
     print(f"Config: {config_path}")
     print(f"Mode: {mode}")
     print(f"Images: {config.get('total_count', 0)} entries")
     if requirements_path:
-        print(f"Requirements: {requirements_path}")
+        print(f"[Agent] 逐图对照需求文件：{requirements_path}")
     print("-" * 50)
 
     # ── Layer 0: always run structure validation first ──
@@ -606,272 +399,47 @@ def validate_config(
         icon = {"fail": "[FAIL]", "warn": "[WARN]"}.get(status, "[????]")
         print(f"  {icon} {check['rule']}: {check.get('issue', '')}")
 
-    # ── If structure-only mode, return early ──
     if mode == "structure":
-        result = struct_result
-        result["mode"] = "structure"
-        if output_path:
-            output_path.parent.mkdir(parents=True, exist_ok=True)
-            output_path.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
-            print(f"\nReport saved: {output_path}")
-        return result
-
-    # ── Layer 1+2: need API ──
-    env = load_env_file()
-    base_url = env.get("VALIDATOR_BASEURL", "").strip()
-    api_key = env.get("VALIDATOR_APIKEY", "").strip()
-    model = env.get("VALIDATOR_MODEL", "").strip()
-    response_format = env.get("VALIDATOR_RESPONSE_FORMAT", "").strip().lower()
-    reasoning_effort = env.get("VALIDATOR_REASONING_EFFORT", "").strip().lower()
-
-    missing = [
-        name for name, value in (
-            ("VALIDATOR_BASEURL", base_url),
-            ("VALIDATOR_APIKEY", api_key),
-            ("VALIDATOR_MODEL", model),
-        ) if not value
-    ]
-    if missing:
-        raise SystemExit(
-            "[ERROR] Prompt validator API not configured (missing: "
-            + ", ".join(missing) + ").\n"
-            "Any OpenAI-compatible chat endpoint works. Add these to .env:\n"
-            "  VALIDATOR_BASEURL=https://your-validator-api.example.com\n"
-            "  VALIDATOR_APIKEY=sk-xxx...\n"
-            "  VALIDATOR_MODEL=your-validator-model"
-        )
-
-    print(f"\nValidator: {model} @ {base_url}")
-    print(f"Mode: {'auto-fix' if auto_fix else 'report-only'}")
-
-    # Load requirements if provided
-    requirements_text = ""
-    if requirements_path and requirements_path.exists():
-        requirements_text = requirements_path.read_text(encoding="utf-8")
-        print(f"\n[Layer 1] Requirement-gated validation (WORK_PLAN loaded: {len(requirements_text)} chars)")
+        result = {**struct_result, "mode": mode}
     else:
-        print(f"\n[Layer 1] No requirements provided — skipping requirement-gated checks")
+        # Keep the full report contract without claiming an Agent decision.
+        result = {
+            "stage": "pre_generation_static_check",
+            "mode": mode,
+            "overall_result": "fail" if struct_fails else "warn",
+            "risk_level": "high" if struct_fails else "medium" if struct_warns else "low",
+            "summary": struct_result["summary"] if struct_fails else "结构检查通过，待 Agent 依据提示词结构规范逐图自检。",
+            "layers": [
+                {"name": "structural", "checks": struct_checks},
+                {"name": "requirement", "enabled": True, "checks": []},
+                {"name": "consistency", "enabled": True, "checks": []},
+            ],
+            "failed_rules": [check["rule"] for check in struct_fails],
+            "risk_rules": [check["rule"] for check in struct_warns],
+            "can_generate_images": False,
+            "required_changes": [],
+        }
+        if auto_fix:
+            print("[Agent] --fix 请根据质检结果修正配置后复检，脚本不自动改写。")
 
-    print(f"\n[Layer 2] Consistency validation...")
-
-    validation_prompt = build_validation_prompt(config_json, requirements_text)
-
-    print("Calling validation agent...")
-    start_time = time.time()
-
-    try:
-        max_retries = max(1, int(env.get("VALIDATOR_MAX_RETRIES", "1")))
-    except ValueError:
-        max_retries = 1
-    result = None
-    last_error = None
-
-    for attempt in range(max_retries):
-        try:
-            result = call_validator_api(
-                validation_prompt,
-                base_url,
-                api_key,
-                model,
-                response_format=response_format,
-                reasoning_effort=reasoning_effort,
-            )
-            if result and "error" not in result:
-                break
-            last_error = result.get("error") if result else "empty response"
-        except Exception as exc:
-            last_error = str(exc)
-            print(f"  Attempt {attempt + 1} failed: {last_error}")
-            if attempt < max_retries - 1:
-                time.sleep(3)
-
-    elapsed = time.time() - start_time
-
-    if not result or "error" in result:
-        raise SystemExit(
-            f"[FAIL] Prompt validation failed after {max_retries} attempts.\n"
-            f"Last error: {last_error}\n"
-            f"Time: {elapsed:.1f}s\n"
-            f"Check VALIDATOR_BASEURL/VALIDATOR_APIKEY/VALIDATOR_MODEL in .env"
-        )
-
-    normalized_layers = []
-    for layer in result.get("layers", []):
-        normalized_checks = [normalize_layer_check(check) for check in layer.get("checks", [])]
-        normalized_layer = dict(layer)
-        normalized_layer["checks"] = normalized_checks
-        normalized_layers.append(normalized_layer)
-
-    result["layers"] = normalized_layers
-    result["layers"].insert(0, {
-        "name": "structural",
-        "checks": struct_checks
-    })
-
-    layer_fails = len(struct_fails) > 0
-    layer_warns = len(struct_warns) > 0
-    for layer in result.get("layers", []):
-        if layer["name"] == "structural":
-            continue
-        for c in layer.get("checks", []):
-            status = c.get("result")
-            if status == "fail":
-                layer_fails = True
-            elif status in {"warn", "risk"}:
-                layer_warns = True
-
-    result["mode"] = "full"
-    if layer_fails:
-        result["overall_result"] = "fail"
-    elif layer_warns and result.get("overall_result") != "pass":
-        result["overall_result"] = "warn"
-    else:
-        result["overall_result"] = result.get("overall_result", "pass")
-
-    print(f"\nValidation completed in {elapsed:.1f}s")
-    print(f"Overall result: {result.get('overall_result', 'unknown')}")
-    print(f"Summary: {result.get('summary', 'N/A')}")
-
-    total_pass = total_fail = total_warn = 0
-    for layer in result.get("layers", []):
-        for check in layer.get("checks", []):
-            status = check.get("result", "?")
-            icon = {"pass": "[PASS]", "fail": "[FAIL]", "warn": "[WARN]", "risk": "[RISK]", "skipped": "[SKIP]"}.get(status, "[????]")
-            rule = check.get("rule", "Unknown")
-            issue = check.get("issue", "")
-            if status == "pass":
-                total_pass += 1
-            elif status == "fail":
-                total_fail += 1
-                print(f"  {icon} [{layer['name']}] {rule}: {issue}")
-            elif status in {"warn", "risk"}:
-                total_warn += 1
-                print(f"  {icon} [{layer['name']}] {rule}: {issue}")
-
-    print(f"\nResults across all layers: {total_pass} pass, {total_fail} fail, {total_warn} warn")
-    print("-" * 50)
-
-    # Required changes
-    required_changes = result.get("required_changes", [])
-    if required_changes:
-        print(f"\n=== Required Changes ({len(required_changes)}) ===")
-        for i, change in enumerate(required_changes, 1):
-            print(f"\n  #{i}: {change.get('path', 'unknown')}")
-            print(f"      Reason: {change.get('reason', 'N/A')}")
-            current = change.get("current", "")
-            suggested = change.get("suggested", "")
-            if current:
-                print(f"      Current:  {current[:120]}")
-            if suggested:
-                print(f"      Suggest:  {suggested[:120]}")
-
-    # Auto-fix
-    if auto_fix and required_changes:
-        print(f"\n=== Auto-fixing prompt_config.json ===")
-        fixed_count = 0
-        for change in required_changes:
-            path_str = change.get("path", "")
-            suggested = change.get("suggested", "")
-            if not path_str or not suggested:
-                continue
-            try:
-                apply_change(config, path_str, suggested)
-                fixed_count += 1
-                print(f"  Fixed: {path_str}")
-            except Exception as exc:
-                print(f"  Failed to fix {path_str}: {exc}")
-
-        if fixed_count > 0:
-            backup_path = config_path.with_suffix(".json.bak")
-            config_path.rename(backup_path)
-            print(f"  Backup: {backup_path}")
-            config_path.write_text(json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8")
-            print(f"  Written: {config_path} ({fixed_count} changes)")
-            print(f"\n  Agent: review the changes and verify before proceeding.")
-            result["auto_fix_applied"] = True
-            result["auto_fix_count"] = fixed_count
-    elif auto_fix:
-        print(f"\nNo changes needed — config is clean.")
-
-    # Save report
     if output_path:
         output_path.parent.mkdir(parents=True, exist_ok=True)
         output_path.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
         print(f"\nReport saved: {output_path}")
-
     return result
-
-
-def apply_change(config: dict, path_str: str, suggested: str) -> None:
-    """Apply a single change to the config dict using dot/bracket notation path."""
-    parts = []
-    current = ""
-    i = 0
-    while i < len(path_str):
-        ch = path_str[i]
-        if ch == ".":
-            if current:
-                parts.append(current)
-                current = ""
-        elif ch == "[":
-            if current:
-                parts.append(current)
-                current = ""
-            j = path_str.index("]", i)
-            idx = int(path_str[i+1:j])
-            parts.append(idx)
-            i = j
-        else:
-            current += ch
-        i += 1
-    if current:
-        parts.append(current)
-
-    target = config
-    for part in parts[:-1]:
-        if isinstance(part, int):
-            target = target[part]
-        else:
-            target = target[part]
-
-    last = parts[-1]
-    if isinstance(last, int):
-        target[last] = suggested
-    elif last == "prompt" or last == "global_prompt":
-        target[last] = suggested
-    elif last == "total_count":
-        target[last] = int(suggested)
-    elif last == "mode":
-        target[last] = str(suggested)
-    elif last == "resolution":
-        target[last] = str(suggested)
-    else:
-        try:
-            target[last] = json.loads(suggested)
-        except (json.JSONDecodeError, TypeError):
-            target[last] = suggested
 
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description="Validate prompt_config.json — three-layer architecture (structure / requirement / consistency).",
-        epilog=(
-            "Examples:\n"
-            "  # Structure only (fast, no API)\n"
-            "  python validate_prompt.py --config prompt_config.json --mode structure\n\n"
-            "  # Full validation with requirement-gating\n"
-            "  python validate_prompt.py --config prompt_config.json --mode full --requirements WORK_PLAN.md\n\n"
-            "  # Full validation + auto-fix + report\n"
-            "  python validate_prompt.py --config prompt_config.json --mode full --fix --output report.json"
-        )
+        description="Check prompt_config.json locally. Agent review is required before image generation.",
     )
     parser.add_argument("--config", "-c", required=True, help="Path to prompt_config.json")
     parser.add_argument("--mode", "-m", choices=["structure", "full"], default="full",
-                        help="Validation mode: 'structure' (local Layer 0 only) or 'full' (all three layers, needs API)")
-    parser.add_argument("--requirements", "-r", help="Path to WORK_PLAN.md or requirements file for Layer 1 requirement-gated checks")
+                        help="Local structure checks or full report with requirement and consistency layers for the Agent")
+    parser.add_argument("--requirements", "-r", help="WORK_PLAN.md or requirements file for the Agent to review")
     parser.add_argument("--output", "-o", help="Path to save validation report JSON")
-    parser.add_argument("--fix", action="store_true", help="Auto-apply suggested fixes to prompt_config.json (full mode only)")
-    parser.add_argument("--timeout", "-t", type=int, default=120, help="API timeout in seconds")
+    parser.add_argument("--fix", action="store_true", help="Ask the Agent to correct and recheck issues (full mode)")
+    parser.add_argument("--timeout", "-t", type=int, default=120, help="Accepted for compatibility; checks are local")
     return parser.parse_args()
 
 
@@ -890,21 +458,12 @@ def main():
             requirements_path=requirements_path
         )
 
-        overall = result.get("overall_result", "fail")
-        if overall == "fail":
-            if args.mode == "structure":
-                print("\n[FAIL] Structure validation found missing or invalid fields.")
-                print("Fix the above issues in prompt_config.json before proceeding.")
-            else:
-                print("\n[FAIL] Prompt validation found critical issues.")
-                print("Fix the above issues in prompt_config.json before generating images.")
+        if result["overall_result"] == "fail":
+            print("\n[FAIL] Structure validation failed. Fix the config and recheck before generating images.")
             sys.exit(1)
-        elif overall == "warn":
-            print("\n[WARN] Prompt validation found warnings. Review before proceeding.")
-            sys.exit(0)
-        else:
-            print("\n[PASS] Prompt validation passed. Ready for image generation.")
-            sys.exit(0)
+        print("\n[PASS] Structure validation passed.")
+        print("[Agent] 质检提示词请按 modules/image.md#提示词结构规范 逐图自检并记录结论。未通过不得生图。")
+        sys.exit(0)
 
     except SystemExit:
         raise
